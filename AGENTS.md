@@ -45,5 +45,5 @@ Every implementation task, backend or frontend, must satisfy all of the followin
 ## Project checks
 - Run `npm run check:rust` and `npm run format:rust:check` for the current Rust workspace foundation.
 - Use npm workspaces for JavaScript packages and Cargo workspaces for Rust crates. Commit both lockfiles.
-- The desktop runtime, frontend and Storybook tooling are not yet configured. Add real build/test commands as tooling is introduced; do not invent successful validation.
+- Frontend and Storybook use npm workspaces. Run `npm test`, `npm run typecheck`, `npm run format:check`, `npm run build` and `npm run build-storybook`; use `npm run test:browser` for real browser interaction/accessibility checks. Native desktop packaging is not configured; do not report native platform checks as passed.
 - These instructions define the workflow but do not claim that CI or automated completion gates already enforce it.

@@ -1,0 +1,129 @@
+.grid-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-color: var(--surface-hover) transparent;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  contain: strict;
+}
+.grid-spacer {
+  position: relative;
+  width: 100%;
+}
+.image-grid {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  display: grid;
+  gap: 8px;
+}
+.image-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border-radius: 4px;
+}
+.thumbnail {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1/0.72;
+  overflow: hidden;
+  background: var(--surface);
+  border-radius: 4px;
+}
+.thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: filter 120ms;
+}
+.image-tile:hover img {
+  filter: brightness(1.1);
+}
+.image-tile:hover .thumbnail {
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+.image-tile:active img {
+  filter: brightness(0.9);
+}
+.image-name {
+  height: 32px;
+  padding: 6px 4px;
+  color: var(--content-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+.thumbnail-error {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--content-subtle);
+}
+.image-tile.is-selected .thumbnail {
+  outline: 2px solid var(--selection-accent);
+  outline-offset: -2px;
+}
+.image-tile.is-selected:hover .thumbnail {
+  outline: 2px solid var(--selection-accent);
+  outline-offset: -2px;
+}
+.compact-grid .thumbnail {
+  aspect-ratio: 1 / 0.65;
+}
+.compact-grid .image-name {
+  height: 24px;
+  padding: 2px 0;
+}
+.photos-only-grid .thumbnail {
+  aspect-ratio: 1;
+  border-radius: 4px;
+}
+.photos-only-grid .image-tile {
+  border-radius: 4px;
+}
+.photos-only-grid .thumbnail-error {
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .thumbnail {
+    border-radius: 6px;
+  }
+  .grid-scroll {
+    padding-top: 2px;
+  }
+  .image-name {
+    padding: 6px 0;
+    font-size: 13px;
+  }
+  .photos-only-grid {
+    padding-top: 2px;
+  }
+  .mobile-toolbar-actions .photo-mode-toggle {
+    margin-left: 0;
+    width: 40px;
+  }
+}
+
+.thumbnail-pending {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--surface);
+}

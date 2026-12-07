@@ -13,6 +13,37 @@
   ],
   "scripts": {
     "check:rust": "cargo check --workspace --locked",
-    "format:rust:check": "cargo fmt --all -- --check"
+    "format:rust:check": "cargo fmt --all -- --check",
+    "dev": "npm run dev --workspace @pixierge/desktop",
+    "build": "npm run build --workspace @pixierge/desktop",
+    "storybook": "npm run storybook --workspace @pixierge/desktop",
+    "build-storybook": "npm run build-storybook --workspace @pixierge/desktop",
+    "test": "npm test --workspace @pixierge/desktop",
+    "test:browser": "npm run build && npm run build-storybook && npm run test:browser --workspace @pixierge/desktop",
+    "typecheck": "npm run typecheck --workspace @pixierge/desktop",
+    "format:check": "prettier --check apps/desktop packages/ui package.json",
+    "format": "prettier --write apps/desktop/src apps/desktop/.storybook apps/desktop/e2e apps/desktop/*.ts apps/desktop/*.json apps/desktop/index.html packages/ui/src packages/ui/package.json package.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1",
+    "@storybook/addon-a11y": "^10.5.7",
+    "@storybook/react-vite": "^10.5.7",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "axe-core": "^4.13.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.7.4",
+    "storybook": "^10.5.7",
+    "typescript": "^6.0.3",
+    "vite": "^8.1.3",
+    "vitest": "^4.1.9"
+  },
+  "overrides": {
+    "@joshwooding/vite-plugin-react-docgen-typescript": {
+      "glob": "14.0.6"
+    }
   }
 }

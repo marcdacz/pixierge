@@ -1,0 +1,235 @@
+.selection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 56px;
+  margin: 0 -24px;
+  padding: 4px 12px;
+  background: var(--surface-sunken);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.selection-header h1 {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  margin: 0;
+}
+.selection-header .select-all {
+  color: var(--selection-accent);
+}
+.selection-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-items: stretch;
+  flex-shrink: 0;
+  margin: 0 -24px;
+  padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  min-height: 72px;
+  z-index: 3;
+}
+.selection-actions > .button,
+.more-actions > summary {
+  height: 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 450;
+}
+.selection-actions svg {
+  height: 22px;
+  width: 22px;
+  stroke-width: 1.7;
+}
+.danger-action {
+  color: var(--status-danger);
+}
+.selection-actions .danger-action:hover {
+  color: var(--status-danger-content);
+  background: var(--status-danger-surface);
+}
+.more-actions {
+  position: relative;
+}
+.more-actions summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--content-muted);
+  border-radius: 6px;
+}
+.more-actions summary::-webkit-details-marker {
+  display: none;
+}
+.more-actions summary:hover {
+  background: var(--surface-hover);
+  color: var(--content);
+}
+.more-actions summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.more-menu {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  right: 0;
+  min-width: 176px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  padding: 4px;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0005;
+}
+.more-menu button {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  padding: 12px;
+  text-align: left;
+  font-size: 13px;
+}
+.more-menu button:hover {
+  background: var(--surface-hover);
+}
+.selection-check {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #f6f4fb;
+  border-radius: 50%;
+  background: #03050c66;
+  color: white;
+}
+.selection-check.checked {
+  border-color: var(--selection-accent);
+  background: var(--action);
+}
+.selection-mode .thumbnail {
+  touch-action: pan-y;
+}
+.selection-mode .notice {
+  bottom: 88px;
+}
+.dialog-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+.action-dialog .dialog-heading h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.action-dialog p {
+  margin-top: 16px;
+  margin-bottom: 16px;
+}
+.destination-label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--content-muted);
+}
+.destination-label select {
+  width: 100%;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 12px;
+  background: var(--surface-raised);
+  color: var(--content);
+}
+.action-dialog .action-error {
+  color: var(--status-danger);
+  font-size: 13px;
+}
+.delete-confirm {
+  background: var(--px-rose-700);
+}
+.delete-confirm:hover {
+  background: var(--px-rose-800);
+}
+.selection-context {
+  color: var(--content-muted);
+  font-size: 12px;
+  margin: 0;
+  padding: 12px 0 16px;
+  flex-shrink: 0;
+  padding-bottom: 8px;
+}
+.selection-context-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 4px 0 8px;
+  min-height: 48px;
+}
+.selection-context-row .selection-context {
+  padding: 0;
+}
+.selection-view-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .selection-header {
+    margin: 0 -12px;
+    min-height: 48px;
+    padding: 4px;
+  }
+  .selection-header .button {
+    padding: 0 8px;
+    height: 44px;
+    font-size: 14px;
+  }
+  .selection-header h1 {
+    font-size: 18px;
+  }
+  .selection-header .button svg {
+    width: 18px;
+  }
+  .selection-actions {
+    margin: 0 -12px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .selection-check {
+    right: 8px;
+    top: 8px;
+    width: 24px;
+    height: 24px;
+  }
+  .selection-context {
+    padding: 12px 0 16px;
+  }
+  .selection-header .select-all {
+    color: var(--selection-accent);
+  }
+  .selection-view-tools .size-control {
+    display: none;
+  }
+  .selection-context-row {
+    min-height: 40px;
+    padding: 0 0 8px;
+  }
+  .selection-view-tools .photo-mode-toggle {
+    height: 36px;
+    min-height: 36px;
+    width: 40px;
+  }
+}
