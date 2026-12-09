@@ -101,7 +101,7 @@
 .photos-only-grid .thumbnail-error {
   font-size: 12px;
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .thumbnail {
     border-radius: 6px;
   }

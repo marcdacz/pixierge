@@ -2,6 +2,23 @@ import { test, expect } from "@playwright/test";
 import { checkAccessibility } from "./accessibility";
 const story = (name: string) =>
   `/iframe.html?id=milestone-1-media-browser--${name}&viewMode=story`;
+test("mobile navigation appears at the desktop minimum width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 641, height: 800 });
+  await page.goto(story("browse"));
+  await expect(page.locator(".sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 640, height: 800 });
+  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: /Switch folder:/ }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
 test("undo safely removes an active copied image and clears a later selection", async ({
   page,
 }) => {

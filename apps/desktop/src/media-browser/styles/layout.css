@@ -224,7 +224,7 @@
     gap: 4px;
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .browser-toolbar {
     padding: 16px 0;
   }

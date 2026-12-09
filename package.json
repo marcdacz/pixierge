@@ -22,7 +22,9 @@
     "test:browser": "npm run build && npm run build-storybook && npm run test:browser --workspace @pixierge/desktop",
     "typecheck": "npm run typecheck --workspace @pixierge/desktop",
     "format:check": "prettier --check apps/desktop packages/ui package.json",
-    "format": "prettier --write apps/desktop/src apps/desktop/.storybook apps/desktop/e2e apps/desktop/*.ts apps/desktop/*.json apps/desktop/index.html packages/ui/src packages/ui/package.json package.json"
+    "format": "prettier --write apps/desktop/src apps/desktop/.storybook apps/desktop/e2e apps/desktop/*.ts apps/desktop/*.json apps/desktop/index.html packages/ui/src packages/ui/package.json package.json",
+    "desktop:dev": "npm run tauri --workspace @pixierge/desktop -- dev",
+    "desktop:build": "npm run tauri --workspace @pixierge/desktop -- build"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",

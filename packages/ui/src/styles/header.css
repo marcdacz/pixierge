@@ -117,7 +117,7 @@
 .notification-empty p {
   margin: 0;
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .brand img {
     height: 32px;
     width: 24px;

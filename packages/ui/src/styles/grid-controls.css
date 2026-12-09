@@ -10,7 +10,7 @@
   accent-color: var(--focus);
   cursor: pointer;
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .size-control {
     border: 0;
     padding: 0;
@@ -60,7 +60,7 @@
 .photo-mode-toggle .photo-view-icon {
   display: grid;
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .photo-mode-toggle {
     height: 44px;
     padding: 0 8px;

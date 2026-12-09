@@ -21,9 +21,26 @@ npm run storybook
 
 Open [Storybook](http://localhost:6006/?path=/story/milestone-1-media-browser--browse) for Foundations, reusable Components and complete media-browser Flows. Existing story URLs are preserved. Five/eight-level folders, selection, recovery and large-library samples use synthetic fixtures; changing fixture controls deliberately starts a fresh preview session. Storybook theme controls are independent of the saved app preference.
 
+## Run the local desktop app
+
+The initial native target is Apple Silicon on the currently tested macOS setup. Install Node.js 24+, npm 11+, Rust and Xcode with its macOS SDK. The native build was tested with Rust 1.97.1. From a clean checkout:
+
+```sh
+npm ci
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer npm run desktop:dev
+```
+
+To build a local application bundle:
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer npm run desktop:build -- --bundles app
+```
+
+The bundle is written to `target/release/bundle/macos/Pixierge.app`. The scoped Xcode override avoids changing the system-wide developer tools selection. The tested local build has an ad hoc linker-signed executable; release signing and notarization are not configured. App data and disposable cache use the operating system’s application directories under `com.pixierge.desktop`; replacing the bundle does not remove them.
+
 ## Workspace structure
 
-- `apps/desktop`: runnable Vite/React frontend, media-browser feature, Storybook configuration and browser tests. Native desktop packaging is not configured yet.
+- `apps/desktop`: runnable Vite/React frontend, media-browser feature, Storybook configuration and browser tests. The Tauri host lives in `apps/desktop/src-tauri`.
 - `packages/ui`: shared Button, search, notifications, theme/grid controls, design tokens and component styles. This private source package is compiled by the consuming app.
 - `crates/pixierge-core`: Rust workspace foundation.
 
