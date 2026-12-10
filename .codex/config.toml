@@ -1,0 +1,4 @@
+# Starting-point planning default for the approved Pixierge trial.
+# Explicit picker/CLI selections override defaults; this is not phase routing.
+model = "gpt-6.2-sol"
+model_reasoning_effort = "low"

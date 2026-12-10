@@ -71,3 +71,6 @@ Desktop.ini
 
 # Commit Cargo.lock and package-lock.json for reproducible application builds.
 # Tauri configuration, capabilities, icons and Storybook source stay tracked.
+
+# Explicit demo suite output
+test-results-demo/

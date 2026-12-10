@@ -20,7 +20,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "demo:browser": "playwright test --config playwright.demo.config.ts"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0"

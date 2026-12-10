@@ -19,12 +19,16 @@
     "storybook": "npm run storybook --workspace @pixierge/desktop",
     "build-storybook": "npm run build-storybook --workspace @pixierge/desktop",
     "test": "npm test --workspace @pixierge/desktop",
-    "test:browser": "npm run build && npm run build-storybook && npm run test:browser --workspace @pixierge/desktop",
+    "test:browser": "node scripts/validate.mjs build && node scripts/validate.mjs storybook && node scripts/validate.mjs browser",
     "typecheck": "npm run typecheck --workspace @pixierge/desktop",
-    "format:check": "prettier --check apps/desktop packages/ui package.json",
-    "format": "prettier --write apps/desktop/src apps/desktop/.storybook apps/desktop/e2e apps/desktop/*.ts apps/desktop/*.json apps/desktop/index.html packages/ui/src packages/ui/package.json package.json",
-    "desktop:dev": "npm run tauri --workspace @pixierge/desktop -- dev",
-    "desktop:build": "npm run tauri --workspace @pixierge/desktop -- build"
+    "format:check": "prettier --check apps/desktop packages/ui scripts package.json",
+    "format": "prettier --write apps/desktop/src apps/desktop/.storybook apps/desktop/e2e apps/desktop/*.ts apps/desktop/*.json apps/desktop/index.html packages/ui/src packages/ui/package.json package.json scripts",
+    "desktop:dev": "node scripts/desktop.mjs dev",
+    "desktop:build": "node scripts/desktop.mjs build",
+    "preflight": "node scripts/preflight.mjs",
+    "validate": "node scripts/validate.mjs",
+    "test:tooling": "node --test scripts/tooling.test.mjs",
+    "demo:browser": "node scripts/demo.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",

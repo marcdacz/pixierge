@@ -1,6 +1,7 @@
 # Pixierge contributor and agent rules
 
 ## Scope and collaboration
+- Start each new implementation task in a dedicated new chat unless the current chat is already fresh and dedicated to that task. Name the chat with the task ID (optionally followed by a short outcome). Carry forward the approved plan, acceptance criteria, dependencies and requested implementer/reviewer models. This is a standing owner instruction; do not ask again merely to create or rename the task chat.
 - Follow the current task and preserve unrelated work. Inspect repository instructions and existing code before editing.
 - Never push to a remote without asking and receiving explicit affirmative approval in the current conversation. Commit, merge and publication permissions are separate.
 
@@ -31,9 +32,9 @@ Every implementation task, backend or frontend, must satisfy all of the followin
 - Every acceptance criterion has verified, revision-specific evidence.
 - Applicable tests, builds, lint and other required checks pass. Record actual commands/results and justify non-applicable checks. Never report unavailable platform checks as passed.
 - Implementation preserves the approved design/contracts and has the required review. Document delivered behavior and material limitations.
-- A real demo video demonstrates the task's observable outcomes. Frontend demos show actual interactions; backend demos show actual API/command/database behavior. Use synthetic fixtures and include relevant failure/recovery scenarios. A code-diff-only video is insufficient.
-- Inspect video playback, readability and outcomes; record the video location, scenario coverage, reproduction instructions and implementation revision in the private task note. A render exit code or filename alone is insufficient. Videos complement tests.
-- Keep missing video, tooling, evidence or review visibly incomplete. Update task status and its mini-feature diagram accurately. Public handoff includes only safe evidence of delivered behavior.
+- Ask whether recording is needed before demo preparation, recorder configuration, permission requests or capture unless explicitly authorised for this task. Record required, waived or deferred. Required video demonstrates actual frontend interactions or backend API/command/database behavior with synthetic fixtures and relevant failure/recovery. Waived needs explicit task-specific owner evidence and agreed alternative verification; deferred required video remains incomplete. A waiver does not waive other acceptance criteria; a code-diff-only video is insufficient when video is required.
+- When video is required, inspect playback, readability and outcomes; record the video location, scenario coverage, reproduction instructions and implementation revision in the private task note. A render exit code or filename alone is insufficient. Videos complement tests.
+- Keep missing required video, tooling, evidence or review visibly incomplete. Update task status and its mini-feature diagram accurately. Public handoff includes only safe evidence of delivered behavior.
 
 ## UI defaults
 - Preserve the established design system. Use reusable tokens for color, spacing, typography, radii and states; use a 4-point spacing system and one primary sans-serif family unless an established system requires otherwise.
@@ -47,3 +48,18 @@ Every implementation task, backend or frontend, must satisfy all of the followin
 - Use npm workspaces for JavaScript packages and Cargo workspaces for Rust crates. Commit both lockfiles.
 - Frontend and Storybook use npm workspaces. Run `npm test`, `npm run typecheck`, `npm run format:check`, `npm run build` and `npm run build-storybook`; use `npm run test:browser` for real browser interaction/accessibility checks. Native desktop packaging is not configured; do not report native platform checks as passed.
 - These instructions define the workflow but do not claim that CI or automated completion gates already enforce it.
+
+## Efficient execution
+- Use `npm run preflight -- tooling|browser|desktop` for environment checks. `npm run desktop:dev` and `npm run desktop:build -- --bundles app` select the scoped Xcode environment automatically; do not change global toolchain settings.
+- Use `npm run validate -- <check>` for focused checks and `npm run validate -- --full` for the complete automated gate. Browser focus accepts Playwright arguments after `browser`; build app and Storybook first when their inputs changed. Reports/logs live in ignored `.local/validation/`. A passed report covers configured automated checks, not native lifecycle criteria or independent review.
+- Ordinary browser tests exclude recording specs. Only after explicit recording approval, use `npm run demo:browser -- --recording-approved`; do not set the approval flag on the owner's behalf without consent.
+- Keep implementer ownership and request independent review after checks are ready. Use focused follow-up review for fixes. Carry compact handoffs with canonical links, approvals, branch, revision, model assignments, evidence and remaining work.
+- Reuse evidence only while relevant inputs/environment remain unchanged; keep focused and full results distinct. Check native window minimums against responsive breakpoints and verify native claims natively.
+- Task notes remain authoritative. Update their table/diagram together at meaningful status/dependency checkpoints; synchronisation is manual until tooling exists.
+
+## Model-routing trial
+- For new tasks, use Sol low/Light for initial planning and independent review; Sol medium for detailed contracts, migrations and filesystem safety; Luna medium for bounded implementation; Terra medium for visual/native interaction; Luna low for routine summaries/captions/docs. Existing task-specific owner assignments take precedence. Established test/capture commands execute locally.
+- State and verify model/effort at task start. Set them explicitly when creating an authorised task chat. These instructions cannot switch an existing chat's model; request the matching picker setting or authorised handoff if mismatched. Record owner overrides and escalation reasons; do not silently increase effort or enable fallback.
+- The project Codex config supplies only the initial Sol low default. DevLoop's `profiles/pixierge.toml` pins roles for its own commands. Neither mechanism controls arbitrary already-open desktop chats. Compare results and actual usage before broadening the trial.
+- Retrospective analysis/recommendations use Sol low/Light (`retro` role). After approval, reclassify fixes and verify the appropriate implementation/visual/contracts model before applying them; approval does not switch the chat model.
+- Reviewer effort defaults to Sol low/Light. Increase it only when the owner explicitly instructs elevation; complexity or a suggested escalation alone does not authorise an increase.

@@ -1,0 +1,114 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { snapshot, runLogged, selection } from "./validate.mjs";
+
+test("fingerprint detects dirty files, untracked files and deletion, but ignores generated evidence", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pixierge-evidence-"));
+  try {
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("init");
+    writeFileSync(join(dir, ".gitignore"), "evidence.log\n");
+    writeFileSync(join(dir, "source"), "one");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-m",
+      "fixture",
+    );
+    const first = snapshot(dir).fingerprint;
+    writeFileSync(join(dir, "evidence.log"), "result");
+    assert.equal(snapshot(dir).fingerprint, first);
+    writeFileSync(join(dir, "source"), "two");
+    assert.notEqual(snapshot(dir).fingerprint, first);
+    writeFileSync(join(dir, "source"), "one");
+    assert.equal(snapshot(dir).fingerprint, first);
+    writeFileSync(join(dir, "new"), "new");
+    assert.notEqual(snapshot(dir).fingerprint, first);
+    rmSync(join(dir, "new"));
+    rmSync(join(dir, "source"));
+    assert.notEqual(snapshot(dir).fingerprint, first);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runner saves output and preserves failures and timeouts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pixierge-runner-"));
+  try {
+    const log = join(dir, "run.log");
+    const fail = await runLogged(
+      process.execPath,
+      ["-e", "console.log('details'); process.exit(7)"],
+      { log },
+    );
+    assert.equal(fail.exitCode, 7);
+    assert.match(readFileSync(log, "utf8"), /details/);
+    const timeout = await runLogged(
+      process.execPath,
+      ["-e", "setInterval(()=>{},1000)"],
+      { log, timeoutMs: 100 },
+    );
+    assert.equal(timeout.timedOut, true);
+    assert.notEqual(timeout.exitCode, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ordinary validation cannot select the recording configuration", () => {
+  assert.throws(() => selection(["demo"]));
+  assert.throws(() =>
+    selection(["browser", "--config=playwright.demo.config.ts"]),
+  );
+  assert.throws(() =>
+    selection(["browser", "-c", "playwright.demo.config.ts"]),
+  );
+  assert.deepEqual(selection(["browser", "--grep", "focus"]).extra, [
+    "--grep",
+    "focus",
+  ]);
+});
+
+test("demo entry rejects missing consent before doing setup", () => {
+  const result = spawnSync(process.execPath, ["scripts/demo.mjs"], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Recording not authorised/);
+  assert.equal(result.stdout, "");
+});
+
+test("browser and demo suites stay isolated and direct demo execution requires consent", () => {
+  const cli = join(process.cwd(), "node_modules/@playwright/test/cli.js");
+  const cwd = join(process.cwd(), "apps/desktop");
+  const invoke = (config, extra, env = process.env) =>
+    spawnSync(process.execPath, [cli, "test", "--config", config, ...extra], {
+      cwd,
+      env,
+      encoding: "utf8",
+      timeout: 15000,
+    });
+  const normal = invoke("playwright.config.ts", ["--list"]);
+  assert.equal(normal.status, 0, normal.stderr || normal.error?.message);
+  assert.match(normal.stdout, /browser\.spec\.ts/);
+  assert.doesNotMatch(normal.stdout, /demo\.spec\.ts/);
+  const demo = invoke("playwright.demo.config.ts", ["--list"]);
+  assert.equal(demo.status, 0, demo.stderr || demo.error?.message);
+  assert.match(demo.stdout, /demo\.spec\.ts/);
+  assert.doesNotMatch(demo.stdout, /browser\.spec\.ts/);
+  const blocked = invoke("playwright.demo.config.ts", [], {
+    ...process.env,
+    PIXIERGE_RECORDING_APPROVED: "",
+  });
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /Recording requires explicit owner approval/);
+});

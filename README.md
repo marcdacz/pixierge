@@ -75,3 +75,29 @@ npm run format:rust:check
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Local validation and recording
+
+The desktop commands select the full Xcode developer directory for their own process on macOS. Override `DEVELOPER_DIR` when Xcode is installed elsewhere; no global toolchain switch is needed.
+
+```sh
+npm run preflight -- desktop
+npm run desktop:dev
+npm run desktop:build -- --bundles app
+npm run preflight -- browser
+npm run validate -- unit
+npm run validate -- browser --grep "mobile navigation"
+npm run validate -- --full
+```
+
+A focused browser run uses existing app and Storybook builds; rebuild changed inputs first with `npm run validate -- build` and `npm run validate -- storybook`. `npm run test:browser` rebuilds both automatically. The full automated gate includes tooling tests, unit tests, types, formatting, app/Storybook builds, browser tests and Rust checks. It does not establish native lifecycle acceptance or replace independent review.
+
+The runner writes full logs and a JSON report under ignored `.local/validation/<run>/`. Reports identify commands, exit codes, durations, environment and a Git HEAD plus source fingerprint (including nonignored dirty/untracked files). Source changes during a run prevent a passing report. Relevant dependency/environment changes also invalidate prior evidence; reports are not an automatic acceptance gate or cache.
+
+Ordinary browser tests exclude demo specs and do not record video. Recording is separate and requires explicit owner consent before preparation. After consent only:
+
+```sh
+npm run demo:browser -- --recording-approved
+```
+
+The approval flag records the caller's assertion of consent; it is not an authentication mechanism. This records the existing synthetic browser journey, not native desktop behavior. Inspect playback before claiming demo coverage. Missing consent rejects before setup; explicit task waivers require agreed alternative verification.
