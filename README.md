@@ -36,7 +36,14 @@ To build a local application bundle:
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer npm run desktop:build -- --bundles app
 ```
 
-The bundle is written to `target/release/bundle/macos/Pixierge.app`. The scoped Xcode override avoids changing the system-wide developer tools selection. The tested local build has an ad hoc linker-signed executable; release signing and notarization are not configured. App data and disposable cache use the operating system’s application directories under `com.pixierge.desktop`; replacing the bundle does not remove them.
+The bundle is written to `target/release/bundle/macos/Pixierge.app`. The scoped Xcode override avoids changing the system-wide developer tools selection. The build was produced on macOS 27.2.1 (Apple Silicon) with Xcode 27.2, Node.js 24.13 and npm 11.6; the release bundle embeds the frontend, so the built app does not depend on the Vite development server.
+
+The local build has an ad hoc linker-signed executable; release signing and notarization are not configured. App data and disposable cache live in the operating system’s application directories under `com.pixierge.desktop`; the build writes the bundle only and does not touch those directories. A second launch does not open another window: if the running instance cannot be reached, startup reports that Pixierge is already running and exits instead. If startup cannot create its application-data or cache directory, it exits with a message on standard error that says which of the two failed, asks you to check permissions and restart Pixierge, and does not delete existing files. Confirm the local artifact with:
+
+```sh
+file target/release/bundle/macos/Pixierge.app/Contents/MacOS/pixierge-desktop
+shasum -a 256 target/release/bundle/macos/Pixierge.app/Contents/MacOS/pixierge-desktop
+```
 
 ## Workspace structure
 
