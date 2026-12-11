@@ -2505,6 +2505,9 @@ dependencies = [
 [[package]]
 name = "pixierge-core"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "pixierge-desktop"
