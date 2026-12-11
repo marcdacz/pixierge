@@ -64,6 +64,16 @@ impl ScopedSource {
         })
     }
 
+    /// Device recorded when the root was opened.
+    pub fn device(&self) -> u64 {
+        self.device
+    }
+
+    /// Inode recorded when the root was opened.
+    pub fn inode(&self) -> u64 {
+        self.inode
+    }
+
     pub fn read_count(&self, components: &[String], max_bytes: usize) -> io::Result<usize> {
         if components.is_empty()
             || max_bytes == 0
