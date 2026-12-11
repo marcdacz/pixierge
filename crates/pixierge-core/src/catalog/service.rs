@@ -4,22 +4,69 @@
 //! the future host both call these functions. It knows nothing about Tauri and
 //! is exercised directly by the contract tests.
 
-use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
+use rusqlite::params;
 use serde_json::Value;
 
-use super::error::CatalogError;
+use crate::scoped_source::ScopedSource;
+
+use super::error::{store_error_from_sql, CatalogError};
 use super::payload::{
-    Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems, RebuildOutcome, SourceState,
+    CancelScan, Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems, RebuildOutcome,
+    ScanDiagnostics, ScanEvent, ScanOutcome, ScanWatermarks, SourceState,
 };
 use super::probe::{self, Probe};
 use super::repo::{self, DEFAULT_FOLDER_LIMIT, DEFAULT_ITEM_LIMIT, MAX_CURSOR_LEN, MAX_LIMIT};
+use super::scan::{self, Committed, ScanControl, Step, StopReason, Walker};
 use super::store::{CatalogStore, StoreState};
+use super::timefmt;
+
+/// One accepted scan job. Only the jobId names it, so cancelling or
+/// superseding one job can never touch another source's job.
+struct JobEntry {
+    source_id: i64,
+    /// Row id of the `scan_runs` row this job owns. Cancel consults it so a job
+    /// string left behind by a finished run cannot be acknowledged.
+    run_rowid: i64,
+    job_id: String,
+    control: Arc<ScanControl>,
+}
 
 struct Inner {
     document_token: String,
     store: CatalogStore,
+    jobs: Vec<JobEntry>,
+}
+
+/// A scan that has been accepted, validated and given a running `scan_runs`
+/// row, but has not walked anything yet. `run_scan` consumes it.
+pub struct ScanSession {
+    job_id: String,
+    run_id: String,
+    run_rowid: i64,
+    source_uuid: String,
+    source_id: i64,
+    batch_size: u32,
+    started_at: String,
+    control: Arc<ScanControl>,
+    root: ScopedSource,
+    components: Vec<String>,
+    relative_path: String,
+    depth: i64,
+}
+
+impl ScanSession {
+    /// The job identity every event and the terminal result carry.
+    pub fn job_id(&self) -> &str {
+        &self.job_id
+    }
+
+    /// The `scan_runs.uuid` this session owns.
+    pub fn run_id(&self) -> &str {
+        &self.run_id
+    }
 }
 
 /// One catalog service per process. Commands serialize on the mutex; reads
@@ -43,6 +90,7 @@ impl CatalogService {
             inner: Mutex::new(Inner {
                 document_token: document_token.into(),
                 store: CatalogStore::open(store_path),
+                jobs: Vec::new(),
             }),
         }
     }
@@ -182,6 +230,493 @@ impl CatalogService {
         repo::source_state(connection, &source_id)
     }
 
+    /// Accept one scan job for one source (or an explicit subtree) and create
+    /// its `running` run row. Validation happens here; nothing is walked yet.
+    pub fn begin_scan(&self, request: &Value) -> Result<ScanSession, CatalogError> {
+        let mut inner = self.lock();
+        self.check_token(&inner, request)?;
+
+        let source_uuid = parse_id(request.get("sourceId"))?;
+        let subtree_id = match request.get("subtreeId") {
+            None | Some(Value::Null) => None,
+            value => Some(parse_id(value)?),
+        };
+        let batch_size = parse_batch_size(request.get("batchSize"))?;
+
+        let prepared = {
+            let connection = inner.store.connection_mut()?;
+            let target = repo::scan_target(connection, &source_uuid)?;
+            let root = ScopedSource::open(Path::new(&target.root_path)).map_err(scan_open_error)?;
+            // The path must still be the directory registration recorded. A
+            // replaced root needs `ensure_source` before it can be scanned.
+            if u64::try_from(target.volume_id).ok() != Some(root.device())
+                || u64::try_from(target.dir_ino).ok() != Some(root.inode())
+            {
+                return Err(CatalogError::SourceUnavailable);
+            }
+            let (folder, components) =
+                resolve_scan_target(connection, target.source_id, subtree_id.as_deref())?;
+            let job_id = super::new_id();
+            let run_id = super::new_id();
+            let started_at = timefmt::now();
+            let transaction = connection.transaction().map_err(sql_error)?;
+            transaction
+                .execute(
+                    "INSERT INTO scan_runs (uuid, source_id, state, started_at) \
+                     VALUES (?1, ?2, 'running', ?3)",
+                    params![run_id, target.source_id, started_at],
+                )
+                .map_err(sql_error)?;
+            let run_rowid = transaction.last_insert_rowid();
+            // Starting a run is not a catalog write batch, so the revision is
+            // not bumped; only content commits move it.
+            transaction
+                .execute(
+                    "UPDATE sources SET scan_state = 'running' WHERE id = ?1",
+                    [target.source_id],
+                )
+                .map_err(sql_error)?;
+            transaction.commit().map_err(sql_error)?;
+            PreparedScan {
+                target,
+                root,
+                folder,
+                components,
+                job_id,
+                run_id,
+                run_rowid,
+                started_at,
+            }
+        };
+
+        let control = Arc::new(ScanControl::new());
+        // Only one live job per source: a new run supersedes the previous one.
+        // Finished jobs are dropped so the registry stays bounded.
+        inner.jobs.retain(|job| job.control.reason().is_none());
+        for job in &inner.jobs {
+            if job.source_id == prepared.target.source_id {
+                job.control.request_supersede();
+            }
+        }
+        inner.jobs.push(JobEntry {
+            source_id: prepared.target.source_id,
+            run_rowid: prepared.run_rowid,
+            job_id: prepared.job_id.clone(),
+            control: control.clone(),
+        });
+
+        Ok(ScanSession {
+            job_id: prepared.job_id,
+            run_id: prepared.run_id,
+            run_rowid: prepared.run_rowid,
+            source_uuid,
+            source_id: prepared.target.source_id,
+            batch_size,
+            started_at: prepared.started_at,
+            control,
+            root: prepared.root,
+            components: prepared.components,
+            relative_path: prepared.folder.relative_path,
+            depth: prepared.folder.depth,
+        })
+    }
+
+    /// Walk a session's source and commit bounded batches. Every event carries
+    /// this job's identity; a superseded or cancelled run stops scheduling and
+    /// finalises as `cancelled` without publishing success.
+    pub fn run_scan(
+        &self,
+        session: ScanSession,
+        observer: &mut dyn FnMut(&ScanEvent),
+    ) -> Result<ScanOutcome, CatalogError> {
+        let mut committed = Committed::default();
+        let mut batches: u32 = 0;
+        observer(&scan_started_event(&session, committed));
+
+        let mut walker = match Walker::new(
+            &session.root,
+            &session.components,
+            &session.relative_path,
+            session.depth,
+            session.control.clone(),
+            session.batch_size as usize,
+        ) {
+            Ok(walker) => walker,
+            Err(error) => {
+                return self.finalize(
+                    &session,
+                    "failed",
+                    Some(io_error_code(&error)),
+                    ScanDiagnostics::default(),
+                    ScanWatermarks::default(),
+                    committed,
+                    committed,
+                    batches,
+                    None,
+                )
+            }
+        };
+        // The start directory itself is one folder seen.
+        committed.folders_seen = 1;
+
+        let mut stopped: Option<StopReason> = None;
+        loop {
+            match walker.next_batch(&session.root) {
+                Ok(Step::Done) => break,
+                Ok(Step::Stopped(reason)) => {
+                    stopped = Some(reason);
+                    break;
+                }
+                Ok(Step::Batch(batch)) => {
+                    let preview = Committed {
+                        folders_seen: committed.folders_seen + batch.folders.len() as i64,
+                        items_seen: committed.items_seen + batch.files_seen,
+                        items_added: committed.items_added + batch.items.len() as i64,
+                    };
+                    // Discovery is reported before the batch is proven writable:
+                    // the phase means "assembled", not "committed".
+                    observer(&scan_progress_event(
+                        &session,
+                        "discovery",
+                        batches + 1,
+                        preview,
+                        batch.folders.len() as i64,
+                        batch.items.len() as i64,
+                        walker.diagnostics(),
+                        walker.watermarks(),
+                    ));
+                    // Every directory these rows came from must still resolve
+                    // under the root with the same identity; a move that lands
+                    // between buffering and writing aborts the batch.
+                    if let Err(error) = scan::verify_origins(&session.root, &batch.origins) {
+                        return self.finalize(
+                            &session,
+                            "failed",
+                            Some(io_error_code(&error)),
+                            walker.diagnostics(),
+                            walker.watermarks(),
+                            committed,
+                            committed,
+                            batches,
+                            None,
+                        );
+                    }
+                    // The authoritative check is inside `commit_if_running`,
+                    // under the same lock as the write: a newer run or a cancel
+                    // that lands between this point and the lock wins.
+                    match self.commit_if_running(&session, &batch, preview) {
+                        Ok(CommitAttempt::Committed) => {
+                            committed = preview;
+                            batches += 1;
+                            observer(&scan_progress_event(
+                                &session,
+                                "commit",
+                                batches,
+                                committed,
+                                batch.folders.len() as i64,
+                                batch.items.len() as i64,
+                                walker.diagnostics(),
+                                walker.watermarks(),
+                            ));
+                        }
+                        Ok(CommitAttempt::NotRunning) => {
+                            stopped = session.control.reason();
+                            break;
+                        }
+                        Err(error) => {
+                            return self.finalize(
+                                &session,
+                                "failed",
+                                Some(error.code()),
+                                walker.diagnostics(),
+                                walker.watermarks(),
+                                committed,
+                                committed,
+                                batches,
+                                None,
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    return self.finalize(
+                        &session,
+                        "failed",
+                        Some(io_error_code(&error)),
+                        walker.diagnostics(),
+                        walker.watermarks(),
+                        committed,
+                        committed,
+                        batches,
+                        None,
+                    )
+                }
+            }
+        }
+
+        let diagnostics = walker.diagnostics();
+        let watermarks = walker.watermarks();
+        if let Some(reason) = stopped.or_else(|| session.control.reason()) {
+            // Discard the pending tail: a stopped run only reports committed
+            // work, never rows or counts it did not write.
+            return self.finalize(
+                &session,
+                "cancelled",
+                Some(reason.error_code()),
+                diagnostics,
+                watermarks,
+                committed,
+                committed,
+                batches,
+                Some(reason.as_str()),
+            );
+        }
+        // Moving or revoking the root after the final commit must not produce a
+        // successful import of the old directory.
+        if let Err(error) = session.root.revalidate() {
+            return self.finalize(
+                &session,
+                "failed",
+                Some(io_error_code(&error)),
+                diagnostics,
+                watermarks,
+                committed,
+                committed,
+                batches,
+                None,
+            );
+        }
+        // Tail accounting: every regular file that reached classification counts
+        // as seen, including skips after the last full batch or in a source with
+        // no rows at all. Persisted with the terminal row, so no extra revision
+        // step is spent.
+        let totals = Committed {
+            items_seen: walker.items_seen(),
+            ..committed
+        };
+        let state = scan::terminal_state(diagnostics);
+        let error_code = if state == "partial" {
+            Some("SCAN_PARTIAL")
+        } else {
+            None
+        };
+        self.finalize(
+            &session,
+            state,
+            error_code,
+            diagnostics,
+            watermarks,
+            committed,
+            totals,
+            batches,
+            None,
+        )
+    }
+
+    /// Commit one batch if and only if this job still owns the run and no stop
+    /// was requested, all under the catalog lock. The run-row guard inside the
+    /// transaction is a second, independent check.
+    fn commit_if_running(
+        &self,
+        session: &ScanSession,
+        batch: &scan::ScanBatch,
+        totals: Committed,
+    ) -> Result<CommitAttempt, CatalogError> {
+        let mut inner = self.lock();
+        if session.control.reason().is_some() {
+            return Ok(CommitAttempt::NotRunning);
+        }
+        let owns = inner
+            .jobs
+            .iter()
+            .any(|job| job.job_id == session.job_id && job.source_id == session.source_id);
+        if !owns {
+            return Ok(CommitAttempt::NotRunning);
+        }
+        let connection = inner.store.connection_mut()?;
+        let committed = scan::commit_batch(
+            connection,
+            session.source_id,
+            session.run_rowid,
+            batch,
+            totals,
+        )?;
+        Ok(if committed {
+            CommitAttempt::Committed
+        } else {
+            CommitAttempt::NotRunning
+        })
+    }
+
+    /// Begin and run one scan with no interleaving; the convenience path the
+    /// private harness and the tests use.
+    pub fn scan_source(
+        &self,
+        request: &Value,
+        observer: &mut dyn FnMut(&ScanEvent),
+    ) -> Result<ScanOutcome, CatalogError> {
+        let session = self.begin_scan(request)?;
+        self.run_scan(session, observer)
+    }
+
+    /// Ask one named job to stop. A job that has already stopped, finished, or
+    /// was never known is reported as `notRunning`: a cancel must never
+    /// acknowledge a job that can no longer honour it.
+    pub fn cancel_scan(&self, request: &Value) -> Result<CancelScan, CatalogError> {
+        let mut inner = self.lock();
+        self.check_token(&inner, request)?;
+        let job_id = parse_id(request.get("jobId"))?;
+        let status = match inner.jobs.iter().position(|job| job.job_id == job_id) {
+            Some(index) => {
+                // A registry entry alone is not proof that the job is live: the
+                // run row is the authority, and a stale entry is dropped.
+                let run_rowid = inner.jobs[index].run_rowid;
+                let live_row: bool = inner
+                    .store
+                    .connection()
+                    .ok()
+                    .and_then(|conn| {
+                        conn.query_row(
+                            "SELECT state = 'running' FROM scan_runs WHERE id = ?1",
+                            [run_rowid],
+                            |row| row.get(0),
+                        )
+                        .ok()
+                    })
+                    .unwrap_or(false);
+                if live_row && inner.jobs[index].control.reason().is_none() {
+                    inner.jobs[index].control.request_cancel();
+                    "cancelling"
+                } else {
+                    inner.jobs.remove(index);
+                    "notRunning"
+                }
+            }
+            None => "notRunning",
+        };
+        Ok(CancelScan { status, job_id })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finalize(
+        &self,
+        session: &ScanSession,
+        requested_state: &'static str,
+        requested_code: Option<&str>,
+        diagnostics: ScanDiagnostics,
+        watermarks: ScanWatermarks,
+        committed: Committed,
+        totals: Committed,
+        batches: u32,
+        reason: Option<&'static str>,
+    ) -> Result<ScanOutcome, CatalogError> {
+        let mut inner = self.lock();
+        inner.jobs.retain(|job| job.job_id != session.job_id);
+        // A stop that landed before this lock (or while waiting for it) wins
+        // over a success/partial decision: the run is finalised cancelled and
+        // can never publish success.
+        let stop = session.control.reason();
+        let stopped_now = matches!((stop, requested_state), (Some(_), "completed" | "partial"));
+        let (state, error_code, reason) = match (stop, requested_state) {
+            (Some(stop), "completed" | "partial") => {
+                ("cancelled", Some(stop.error_code()), Some(stop.as_str()))
+            }
+            _ => (requested_state, requested_code, reason),
+        };
+        // A cancelled run reports committed work only: tail skips discovered but
+        // never written are not part of its totals, and the persisted row and
+        // the terminal frame carry the same numbers because they use this value.
+        let totals = if stopped_now { committed } else { totals };
+        let connection = inner.store.connection_mut()?;
+        match scan::finish_run(
+            connection,
+            session.source_id,
+            session.run_rowid,
+            state,
+            error_code,
+            totals,
+        )? {
+            Some((revision, finished_at)) => Ok(ScanOutcome {
+                state,
+                job_id: session.job_id.clone(),
+                source_id: session.source_uuid.clone(),
+                run_id: session.run_id.clone(),
+                reason,
+                error_code: error_code.map(str::to_owned),
+                folders_seen: totals.folders_seen,
+                items_seen: totals.items_seen,
+                items_added: totals.items_added,
+                skipped: totals.items_seen - totals.items_added,
+                batches_committed: batches,
+                partial_reasons: if state == "partial" {
+                    diagnostics.partial_reasons()
+                } else {
+                    Vec::new()
+                },
+                revision,
+                started_at: session.started_at.clone(),
+                finished_at,
+                diagnostics,
+                watermarks,
+            }),
+            None => {
+                // The run was already moved to a terminal state under the lock
+                // (for example by the startup sweep). Adopt what is persisted
+                // and never claim success on top of it.
+                let snapshot = scan::read_run(connection, session.run_rowid)?.ok_or_else(|| {
+                    CatalogError::StoreCorrupt {
+                        detail: "a scan run disappeared while finalising".to_owned(),
+                    }
+                })?;
+                let revision: i64 = connection
+                    .query_row(
+                        "SELECT revision FROM sources WHERE id = ?1",
+                        [session.source_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(sql_error)?;
+                let finished_at: Option<String> = connection
+                    .query_row(
+                        "SELECT finished_at FROM scan_runs WHERE id = ?1",
+                        [session.run_rowid],
+                        |row| row.get(0),
+                    )
+                    .map_err(sql_error)?;
+                let state = match snapshot.state.as_str() {
+                    "completed" => "completed",
+                    "partial" => "partial",
+                    "cancelled" => "cancelled",
+                    "failed" => "failed",
+                    "interrupted" => "interrupted",
+                    _ => "failed",
+                };
+                Ok(ScanOutcome {
+                    state,
+                    job_id: session.job_id.clone(),
+                    source_id: session.source_uuid.clone(),
+                    run_id: session.run_id.clone(),
+                    reason,
+                    error_code: snapshot.error_code.clone(),
+                    folders_seen: snapshot.folders_seen,
+                    items_seen: snapshot.items_seen,
+                    items_added: snapshot.items_added,
+                    skipped: snapshot.items_seen - snapshot.items_added,
+                    batches_committed: batches,
+                    partial_reasons: if state == "partial" {
+                        diagnostics.partial_reasons()
+                    } else {
+                        Vec::new()
+                    },
+                    revision,
+                    started_at: session.started_at.clone(),
+                    finished_at: finished_at.unwrap_or_default(),
+                    diagnostics,
+                    watermarks,
+                })
+            }
+        }
+    }
+
     /// Preserve a corrupt store and start a new empty one. Refused for a newer
     /// schema, and only valid with the explicit `confirm: "REBUILD"` string.
     pub fn rebuild_catalog(&self, request: &Value) -> Result<RebuildOutcome, CatalogError> {
@@ -241,6 +776,10 @@ fn parse_display_name(value: Option<&Value>) -> Result<Option<String>, CatalogEr
     }
 }
 
+fn sql_error(error: rusqlite::Error) -> CatalogError {
+    store_error_from_sql(&error)
+}
+
 fn parse_id(value: Option<&Value>) -> Result<String, CatalogError> {
     let Some(Value::String(raw)) = value else {
         return Err(CatalogError::InvalidRequest);
@@ -276,6 +815,146 @@ fn parse_cursor(value: Option<&Value>) -> Result<Option<String>, CatalogError> {
     }
 }
 
+/// Result of asking the catalog to write one batch while proving the run is
+/// still current.
+enum CommitAttempt {
+    Committed,
+    NotRunning,
+}
+
+/// Validated inputs for one scan job, resolved under the catalog lock before
+/// the first run row is written.
+struct PreparedScan {
+    target: repo::ScanTarget,
+    root: ScopedSource,
+    folder: repo::FolderTarget,
+    components: Vec<String>,
+    job_id: String,
+    run_id: String,
+    run_rowid: i64,
+    started_at: String,
+}
+
+/// Resolve the folder a scan starts from and its `/`-separated components.
+/// `subtreeId` must name a folder of this source; omitting it selects the root.
+fn resolve_scan_target(
+    conn: &rusqlite::Connection,
+    source_id: i64,
+    subtree_id: Option<&str>,
+) -> Result<(repo::FolderTarget, Vec<String>), CatalogError> {
+    let folder = match subtree_id {
+        Some(uuid) => repo::folder_target(conn, source_id, uuid)?,
+        None => repo::root_folder_target(conn, source_id)?,
+    };
+    let components = if folder.relative_path.is_empty() {
+        Vec::new()
+    } else {
+        let parts: Vec<String> = folder.relative_path.split('/').map(str::to_owned).collect();
+        if parts
+            .iter()
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err(CatalogError::StoreCorrupt {
+                detail: "a folder row has an unusable relative path".to_owned(),
+            });
+        }
+        parts
+    };
+    Ok((folder, components))
+}
+
+fn parse_batch_size(value: Option<&Value>) -> Result<u32, CatalogError> {
+    match value {
+        None | Some(Value::Null) => Ok(scan::DEFAULT_BATCH_SIZE as u32),
+        Some(Value::Number(number)) => match number.as_u64() {
+            Some(size) if (1..=scan::MAX_BATCH_SIZE as u64).contains(&size) => Ok(size as u32),
+            _ => Err(CatalogError::InvalidRequest),
+        },
+        Some(_) => Err(CatalogError::InvalidRequest),
+    }
+}
+
+/// A root that cannot be opened for a scan is either a permission problem or a
+/// directory that is no longer there; both are distinct from a damaged store.
+fn scan_open_error(error: std::io::Error) -> CatalogError {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => CatalogError::AccessDenied,
+        std::io::ErrorKind::NotFound => CatalogError::SourceUnavailable,
+        _ => match error.raw_os_error() {
+            Some(libc::ELOOP) | Some(libc::EXDEV) | Some(libc::ENOTDIR) => {
+                CatalogError::SourceUnavailable
+            }
+            _ => CatalogError::AccessDenied,
+        },
+    }
+}
+
+fn io_error_code(error: &std::io::Error) -> &'static str {
+    // A retained directory replaced by a symlink (ELOOP), by something that is
+    // not a directory (ENOTDIR), or by a mount on another device (EXDEV) means
+    // the registered source is no longer there, not that the scan failed.
+    match error.raw_os_error() {
+        Some(libc::ELOOP) | Some(libc::EXDEV) | Some(libc::ENOTDIR) => "SOURCE_UNAVAILABLE",
+        _ => match error.kind() {
+            // A root or descendant that disappears or becomes unreadable
+            // mid-run is no longer available; the caller did not supply a bad
+            // permission.
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound => {
+                "SOURCE_UNAVAILABLE"
+            }
+            _ => "SCAN_IO_ERROR",
+        },
+    }
+}
+
+fn scan_started_event(session: &ScanSession, committed: Committed) -> ScanEvent {
+    ScanEvent {
+        event: "scan.started",
+        job_id: session.job_id.clone(),
+        source_id: session.source_uuid.clone(),
+        run_id: session.run_id.clone(),
+        batch_size: session.batch_size,
+        phase: "discovery",
+        batch: 0,
+        folders_seen: committed.folders_seen,
+        items_seen: committed.items_seen,
+        items_added: committed.items_added,
+        batch_folders: 0,
+        batch_items: 0,
+        diagnostics: ScanDiagnostics::default(),
+        watermarks: ScanWatermarks::default(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_progress_event(
+    session: &ScanSession,
+    phase: &'static str,
+    batch: u32,
+    totals: Committed,
+    batch_folders: i64,
+    batch_items: i64,
+    diagnostics: ScanDiagnostics,
+    watermarks: ScanWatermarks,
+) -> ScanEvent {
+    ScanEvent {
+        event: "scan.progress",
+        job_id: session.job_id.clone(),
+        source_id: session.source_uuid.clone(),
+        run_id: session.run_id.clone(),
+        batch_size: session.batch_size,
+        phase,
+        batch,
+        folders_seen: totals.folders_seen,
+        items_seen: totals.items_seen,
+        items_added: totals.items_added,
+        batch_folders,
+        batch_items,
+        diagnostics,
+        watermarks,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +980,209 @@ mod tests {
         assert!(parse_root_path(Some(&Value::from("/a//b/./c"))).is_ok());
         assert!(parse_root_path(Some(&Value::from("/trailing/"))).is_ok());
         assert!(parse_root_path(Some(&Value::from("relative"))).is_err());
+    }
+
+    fn scratch(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "pixierge-scan-service-{}-{nanos}-{label}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn prepared_service(base: &std::path::Path) -> (CatalogService, String) {
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("one.jpg"), b"x").unwrap();
+        let service = CatalogService::open(base.join("catalog.sqlite3"));
+        let registration = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": service.document_token(),
+                "rootPath": root.to_str().unwrap(),
+                "displayName": "Root",
+            }))
+            .unwrap();
+        let source = registration.source.id;
+        (service, source)
+    }
+
+    fn one_item_batch() -> scan::ScanBatch {
+        scan::ScanBatch {
+            folders: Vec::new(),
+            origins: Vec::new(),
+            items: vec![scan::NewItem {
+                folder_path: String::new(),
+                name: "one.jpg".to_owned(),
+                extension: "jpg".to_owned(),
+                byte_size: 1,
+                modified_ns: 0,
+            }],
+            files_seen: 1,
+        }
+    }
+
+    #[test]
+    fn a_batch_is_refused_when_a_newer_run_started_before_the_lock() {
+        let base = scratch("superseded-before-lock");
+        let (service, source) = prepared_service(&base);
+        let request = serde_json::json!({
+            "documentToken": service.document_token(),
+            "sourceId": source,
+            "batchSize": 100,
+        });
+        let older = service.begin_scan(&request).unwrap();
+        // The newer run takes over while the older worker is on its way to the
+        // lock: the batch must be refused, not written.
+        let _newer = service.begin_scan(&request).unwrap();
+        let outcome = service
+            .commit_if_running(
+                &older,
+                &one_item_batch(),
+                Committed {
+                    folders_seen: 1,
+                    items_seen: 1,
+                    items_added: 1,
+                },
+            )
+            .unwrap();
+        assert!(matches!(outcome, CommitAttempt::NotRunning));
+        let connection = rusqlite::Connection::open(base.join("catalog.sqlite3")).unwrap();
+        let items: i64 = connection
+            .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(items, 0, "no item row from the refused batch");
+        let revision: i64 = connection
+            .query_row(
+                "SELECT revision FROM sources WHERE uuid = ?1",
+                [&source],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(revision, 1, "no revision step from the refused batch");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_batch_is_refused_when_the_run_is_no_longer_running() {
+        let base = scratch("not-running");
+        let (service, source) = prepared_service(&base);
+        let request = serde_json::json!({
+            "documentToken": service.document_token(),
+            "sourceId": source,
+            "batchSize": 100,
+        });
+        let session = service.begin_scan(&request).unwrap();
+        // The startup sweep or another finaliser moved the run on; the guarded
+        // update inside the transaction must find zero rows.
+        let connection = rusqlite::Connection::open(base.join("catalog.sqlite3")).unwrap();
+        connection
+            .execute(
+                "UPDATE scan_runs SET state = 'interrupted' WHERE state = 'running'",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        let outcome = service
+            .commit_if_running(
+                &session,
+                &one_item_batch(),
+                Committed {
+                    folders_seen: 1,
+                    items_seen: 1,
+                    items_added: 1,
+                },
+            )
+            .unwrap();
+        assert!(matches!(outcome, CommitAttempt::NotRunning));
+        let connection = rusqlite::Connection::open(base.join("catalog.sqlite3")).unwrap();
+        let items: i64 = connection
+            .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(items, 0);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn replacement_errors_are_source_unavailable() {
+        for code in [libc::ELOOP, libc::EXDEV, libc::ENOTDIR, libc::ENOENT] {
+            let error = std::io::Error::from_raw_os_error(code);
+            assert_eq!(
+                io_error_code(&error),
+                "SOURCE_UNAVAILABLE",
+                "errno {code} means the source is gone, not a scan failure"
+            );
+        }
+        let other = std::io::Error::from_raw_os_error(libc::EIO);
+        assert_eq!(io_error_code(&other), "SCAN_IO_ERROR");
+    }
+
+    #[test]
+    fn finalisation_never_publishes_success_after_a_stop() {
+        let base = scratch("finalise-stop");
+        let (service, source) = prepared_service(&base);
+        let request = serde_json::json!({
+            "documentToken": service.document_token(),
+            "sourceId": source,
+            "batchSize": 100,
+        });
+        let session = service.begin_scan(&request).unwrap();
+        let cancel = serde_json::json!({
+            "documentToken": service.document_token(),
+            "jobId": session.job_id(),
+        });
+        assert_eq!(service.cancel_scan(&cancel).unwrap().status, "cancelling");
+        // The walk had already chosen success, including a tail of two skips
+        // that were never written; the stop must win under the finalisation
+        // lock and the reported and persisted totals must drop that tail.
+        let outcome = service
+            .finalize(
+                &session,
+                "completed",
+                None,
+                ScanDiagnostics::default(),
+                ScanWatermarks::default(),
+                Committed {
+                    folders_seen: 1,
+                    items_seen: 1,
+                    items_added: 1,
+                },
+                Committed {
+                    folders_seen: 1,
+                    items_seen: 3,
+                    items_added: 1,
+                },
+                1,
+                None,
+            )
+            .unwrap();
+        assert_eq!(outcome.state, "cancelled");
+        assert_eq!(outcome.reason, Some("cancelled"));
+        assert_eq!(
+            outcome.items_seen, 1,
+            "a cancelled run reports committed work only"
+        );
+        let connection = rusqlite::Connection::open(base.join("catalog.sqlite3")).unwrap();
+        let (state, seen): (String, i64) = connection
+            .query_row(
+                "SELECT state, items_seen FROM scan_runs WHERE uuid = ?1",
+                [&outcome.run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "cancelled");
+        assert_eq!(
+            seen, 1,
+            "the persisted row must agree with the terminal frame"
+        );
+        assert!(
+            service.lock().jobs.is_empty(),
+            "finalising drops the job from the registry"
+        );
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

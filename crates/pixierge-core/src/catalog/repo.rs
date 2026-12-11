@@ -143,7 +143,7 @@ fn last_scan_summary(
     let summary = conn
         .query_row(
             "SELECT uuid, state, finished_at FROM scan_runs \
-             WHERE source_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1",
+             WHERE source_id = ?1 ORDER BY id DESC LIMIT 1",
             [source_id],
             |row| {
                 Ok(LastScanSummary {
@@ -457,6 +457,74 @@ fn decode_cursor(raw: &str, revision: i64) -> Result<CursorBody, CatalogError> {
         return Err(CatalogError::StaleCursor);
     }
     Ok(cursor)
+}
+
+/// What a scan needs from one registered source. Kept small on purpose: the
+/// scanner never loads a whole source's rows, only the identity it must verify.
+#[derive(Debug, Clone)]
+pub(crate) struct ScanTarget {
+    pub source_id: i64,
+    pub root_path: String,
+    pub volume_id: i64,
+    pub dir_ino: i64,
+}
+
+pub(crate) fn scan_target(
+    conn: &Connection,
+    source_uuid: &str,
+) -> Result<ScanTarget, CatalogError> {
+    let source = load_source_by_uuid(conn, source_uuid)?;
+    Ok(ScanTarget {
+        source_id: source.id,
+        root_path: source.root_path,
+        volume_id: source.volume_id,
+        dir_ino: source.dir_ino,
+    })
+}
+
+/// One folder a scan starts from (the source root or an explicit subtree).
+#[derive(Debug, Clone)]
+pub(crate) struct FolderTarget {
+    pub relative_path: String,
+    pub depth: i64,
+}
+
+pub(crate) fn root_folder_target(
+    conn: &Connection,
+    source_id: i64,
+) -> Result<FolderTarget, CatalogError> {
+    let folder = load_root_folder(conn, source_id)?;
+    let (relative_path, depth) = conn
+        .query_row(
+            "SELECT relative_path, depth FROM folders WHERE id = ?1",
+            [folder.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(sql_error)?;
+    Ok(FolderTarget {
+        relative_path,
+        depth,
+    })
+}
+
+pub(crate) fn folder_target(
+    conn: &Connection,
+    source_id: i64,
+    folder_uuid: &str,
+) -> Result<FolderTarget, CatalogError> {
+    conn.query_row(
+        "SELECT id, relative_path, depth FROM folders WHERE uuid = ?1 AND source_id = ?2",
+        params![folder_uuid, source_id],
+        |row| {
+            Ok(FolderTarget {
+                relative_path: row.get(1)?,
+                depth: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(sql_error)?
+    .ok_or(CatalogError::SourceNotFound)
 }
 
 /// Direct children of one folder, ordered by `(name_fold, id)`.

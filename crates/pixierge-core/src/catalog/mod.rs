@@ -11,6 +11,7 @@ pub mod fold;
 pub mod payload;
 pub mod probe;
 pub mod repo;
+pub mod scan;
 pub mod schema;
 pub mod service;
 pub mod store;
@@ -18,7 +19,8 @@ pub mod timefmt;
 
 pub use error::{CatalogError, Conflict, ErrorEnvelope, OverlapRelation};
 pub use payload::StoreStatus;
-pub use service::CatalogService;
+pub use scan::{ScanControl, StopReason};
+pub use service::{CatalogService, ScanSession};
 pub use store::{CatalogStore, StoreState};
 
 /// A public identifier. UUIDv7 is time-ordered, so equal names sort stably
