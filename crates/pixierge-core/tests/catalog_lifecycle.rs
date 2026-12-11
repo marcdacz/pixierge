@@ -473,6 +473,75 @@ fn interrupted_sweep_marks_only_the_owners_of_running_runs() {
 }
 
 #[test]
+fn startup_sweep_keeps_a_newer_completed_run_state() {
+    let temp = TempDir::new("sweep-latest");
+    let pictures = create_pictures(temp.path());
+    let db = temp.store_path();
+    let service = CatalogService::open(&db);
+    let registration = service
+        .ensure_source(&json!({
+            "documentToken": service.document_token(),
+            "rootPath": pictures.to_str().unwrap(),
+            "displayName": "Pictures",
+        }))
+        .unwrap();
+    let source_id = registration.source.id.clone();
+    drop(service);
+
+    let connection = Connection::open(&db).unwrap();
+    // Older run (lower id) is still running and, due to a clock change, claims
+    // a later started_at. The newer run (higher id) completed.
+    connection
+        .execute(
+            "INSERT INTO scan_runs (uuid, source_id, state, started_at, finished_at) \
+             SELECT '0193b1a4-0c99-74c9-a6aa-b4c5d6e7f809', id, 'running', '2099-01-01T00:00:00Z', NULL \
+             FROM sources WHERE uuid = ?1",
+            [&source_id],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO scan_runs (uuid, source_id, state, started_at, finished_at) \
+             SELECT '0193b1a4-0c99-74c9-a6aa-b4c5d6e7f80a', id, 'completed', '2026-12-11T09:00:00Z', '2026-12-11T09:01:00Z' \
+             FROM sources WHERE uuid = ?1",
+            [&source_id],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE sources SET scan_state = 'completed' WHERE uuid = ?1",
+            [&source_id],
+        )
+        .unwrap();
+    drop(connection);
+
+    let store = CatalogStore::open(&db);
+    let connection = store.connection().unwrap();
+    let (state, revision): (String, i64) = connection
+        .query_row(
+            "SELECT scan_state, revision FROM sources WHERE uuid = ?1",
+            [&source_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        state, "completed",
+        "an older running row cannot overwrite the newer run's state"
+    );
+    assert_eq!(revision, 1);
+    let (running_state, completed_state): (String, String) = connection
+        .query_row(
+            "SELECT (SELECT state FROM scan_runs WHERE uuid = '0193b1a4-0c99-74c9-a6aa-b4c5d6e7f809'), \
+                    (SELECT state FROM scan_runs WHERE uuid = '0193b1a4-0c99-74c9-a6aa-b4c5d6e7f80a')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(running_state, "interrupted");
+    assert_eq!(completed_state, "completed");
+}
+
+#[test]
 fn orphaned_sidecars_can_be_rebuilt_and_are_preserved() {
     let temp = TempDir::new("orphan");
     let db = temp.store_path();

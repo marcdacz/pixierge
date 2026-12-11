@@ -17,6 +17,7 @@ pub const STORE_VERSION_UNSUPPORTED_MESSAGE: &str =
     "This library was created by a newer Pixierge. Update Pixierge.";
 pub const ACCESS_DENIED_MESSAGE: &str =
     "This folder cannot be accessed. Check permissions and try again.";
+pub const SOURCE_UNAVAILABLE_MESSAGE: &str = "This folder is no longer available. Choose it again.";
 
 /// Which direction the rejected root overlaps the registered one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +78,7 @@ pub enum CatalogError {
     StoreVersionUnsupported {
         found: i64,
     },
+    SourceUnavailable,
     AccessDenied,
 }
 
@@ -99,6 +101,7 @@ impl CatalogError {
             Self::StoreUnavailable { .. } => "STORE_UNAVAILABLE",
             Self::StoreCorrupt { .. } => "STORE_CORRUPT",
             Self::StoreVersionUnsupported { .. } => "STORE_VERSION_UNSUPPORTED",
+            Self::SourceUnavailable => "SOURCE_UNAVAILABLE",
             Self::AccessDenied => "ACCESS_DENIED",
         }
     }
@@ -115,6 +118,7 @@ impl CatalogError {
             Self::StoreUnavailable { .. } => STORE_UNAVAILABLE_MESSAGE.to_owned(),
             Self::StoreCorrupt { .. } => STORE_CORRUPT_MESSAGE.to_owned(),
             Self::StoreVersionUnsupported { .. } => STORE_VERSION_UNSUPPORTED_MESSAGE.to_owned(),
+            Self::SourceUnavailable => SOURCE_UNAVAILABLE_MESSAGE.to_owned(),
             Self::AccessDenied => ACCESS_DENIED_MESSAGE.to_owned(),
         }
     }
@@ -125,6 +129,7 @@ impl CatalogError {
             Self::SourceExpired
                 | Self::StaleCursor
                 | Self::StoreUnavailable { .. }
+                | Self::SourceUnavailable
                 | Self::AccessDenied
         )
     }

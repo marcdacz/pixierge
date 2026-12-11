@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags};
 
 use super::error::store_error_from_sql;
 use super::payload::StoreStatus;
@@ -347,31 +347,37 @@ impl CatalogStore {
     }
 }
 
-/// Every `running` scan becomes `interrupted` on the next open, and the sources
-/// that own those runs are marked interrupted too. Rows whose own
-/// `scan_state` happens to say `running` without a running run are left alone:
-/// the run history is the authority. The app is single-instance, so a surviving
-/// `running` row cannot have a live writer.
+/// Every `running` scan becomes `interrupted` on the next open. The owning
+/// source is moved to `interrupted` only when that run is still the source's
+/// latest by id, so a newer completed run's state is never overwritten by the
+/// sweep. Rows whose own `scan_state` says `running` without a running run are
+/// left alone: the run history is the authority. The app is single-instance, so
+/// a surviving `running` row cannot have a live writer.
 fn mark_interrupted_runs(connection: &mut Connection) -> rusqlite::Result<()> {
-    let owners: Vec<i64> = {
-        let mut statement = connection
-            .prepare("SELECT DISTINCT source_id FROM scan_runs WHERE state = 'running'")?;
-        let mapped = statement.query_map([], |row| row.get(0))?;
+    let runs: Vec<(i64, i64)> = {
+        let mut statement =
+            connection.prepare("SELECT id, source_id FROM scan_runs WHERE state = 'running'")?;
+        let mapped = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         mapped.collect::<Result<Vec<_>, _>>()?
     };
-    if owners.is_empty() {
+    if runs.is_empty() {
         return Ok(());
     }
     let now = timefmt::now();
     let transaction = connection.transaction()?;
-    transaction.execute(
-        "UPDATE scan_runs SET state = 'interrupted', finished_at = ?1 WHERE state = 'running'",
-        [&now],
-    )?;
-    for owner in owners {
+    for (run_id, source_id) in runs {
         transaction.execute(
-            "UPDATE sources SET scan_state = 'interrupted' WHERE id = ?1",
-            [owner],
+            "UPDATE scan_runs SET state = 'interrupted', finished_at = ?1 \
+             WHERE id = ?2 AND state = 'running'",
+            params![now, run_id],
+        )?;
+        // Ordering by the monotonic run id: a clock change cannot make an older
+        // run look newer than the one that completed.
+        transaction.execute(
+            "UPDATE sources SET scan_state = 'interrupted' \
+             WHERE id = ?1 AND (SELECT id FROM scan_runs WHERE source_id = ?1 \
+                                ORDER BY id DESC LIMIT 1) = ?2",
+            params![source_id, run_id],
         )?;
     }
     transaction.commit()

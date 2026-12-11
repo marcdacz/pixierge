@@ -183,3 +183,145 @@ pub struct RebuildOutcome {
     pub store: StoreStatus,
     pub roots: Vec<RootSummary>,
 }
+
+/// Per-class skip and problem counters. Counts only: no name, path or byte of
+/// any entry crosses this layer, so a payload cannot grow with the source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanDiagnostics {
+    /// Dot-entries, including `._*` AppleDouble files and `.DS_Store`.
+    pub hidden_entries: i64,
+    /// Regular files whose extension is outside the 22-value list.
+    pub unsupported_files: i64,
+    /// Symlinks: never followed, never indexed.
+    pub symlinks: i64,
+    /// FIFOs, sockets and device nodes inside the source.
+    pub special_entries: i64,
+    /// Names that are not valid UTF-8 and therefore cannot be stored.
+    pub unrepresentable_entries: i64,
+    /// Regular files whose metadata could not be read.
+    pub unreadable_entries: i64,
+    /// Directories that could not be opened.
+    pub unreadable_folders: i64,
+    /// Directories on another device (mount points) that were not entered.
+    pub other_device_folders: i64,
+    /// Directories already visited in this run (an ancestor loop).
+    pub cycle_folders: i64,
+    /// Directories left out because their relative path would exceed
+    /// [`super::scan::PATH_BUDGET_BYTES`] or the loop guard was reached.
+    pub path_limited_folders: i64,
+    /// Regular files with more than one hard link. `read_count` refuses them,
+    /// so indexing one would show an item that can never be opened.
+    pub hard_links: i64,
+}
+
+impl ScanDiagnostics {
+    /// Problems that mean the run did not cover everything it could see. A
+    /// policy skip (hidden, unsupported, symlink, hard link, other device) is
+    /// not an error; a cycle, unreadable item or directory, unrepresentable
+    /// name or path cut-off means content was knowingly left out.
+    pub fn incomplete(&self) -> bool {
+        !self.partial_reasons().is_empty()
+    }
+
+    /// One entry per distinct reason a run is `partial`, so the UI can name
+    /// each cause instead of showing a single opaque "skipped" number.
+    pub fn partial_reasons(&self) -> Vec<&'static str> {
+        let mut reasons = Vec::new();
+        if self.unreadable_folders > 0 {
+            reasons.push("unreadableFolders");
+        }
+        if self.unreadable_entries > 0 {
+            reasons.push("unreadableEntries");
+        }
+        if self.path_limited_folders > 0 {
+            reasons.push("pathLimitedFolders");
+        }
+        if self.cycle_folders > 0 {
+            reasons.push("cycleFolders");
+        }
+        if self.unrepresentable_entries > 0 {
+            reasons.push("unrepresentableEntries");
+        }
+        reasons
+    }
+}
+
+/// High-water marks observed by the walker. These are the measured bounds, not
+/// an estimate: tests assert them against the configured batch size.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanWatermarks {
+    /// Largest number of folders + items buffered for one batch.
+    pub max_batch_entries: i64,
+    /// Largest number of directory descriptors open at once: one per level of
+    /// the current ancestry.
+    pub max_open_dirs: i64,
+    /// Largest total of buffered directory entries across the ancestry plus the
+    /// pending batch. This is the bounded traversal state.
+    pub max_traversal_entries: i64,
+    /// Largest number of directory identities retained for cycle detection. It
+    /// is the current ancestry, so a global visited set would show up here.
+    pub max_tracked_identities: i64,
+    /// Deepest directory entered, relative to the source root.
+    pub max_depth: i64,
+    /// Largest number of entries returned by one directory read.
+    pub max_dir_page: i64,
+}
+
+/// One progress frame. `phase` is `discovery` while a batch is being filled
+/// and `commit` while a filled batch is being written, so the two stages are
+/// never conflated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanEvent {
+    pub event: &'static str,
+    pub job_id: String,
+    pub source_id: String,
+    pub run_id: String,
+    pub batch_size: u32,
+    pub phase: &'static str,
+    pub batch: u32,
+    pub folders_seen: i64,
+    pub items_seen: i64,
+    pub items_added: i64,
+    pub batch_folders: i64,
+    pub batch_items: i64,
+    pub diagnostics: ScanDiagnostics,
+    pub watermarks: ScanWatermarks,
+}
+
+/// The terminal result of one job. `state` is one of the four terminal states
+/// the schema allows for a finished run; `reason` distinguishes a user cancel
+/// from a supersession.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanOutcome {
+    pub state: &'static str,
+    pub job_id: String,
+    pub source_id: String,
+    pub run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    pub folders_seen: i64,
+    pub items_seen: i64,
+    pub items_added: i64,
+    pub skipped: i64,
+    pub batches_committed: u32,
+    /// Empty unless `state` is `partial`; each value names one cause above.
+    pub partial_reasons: Vec<&'static str>,
+    pub revision: i64,
+    pub started_at: String,
+    pub finished_at: String,
+    pub diagnostics: ScanDiagnostics,
+    pub watermarks: ScanWatermarks,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelScan {
+    pub status: &'static str,
+    pub job_id: String,
+}
