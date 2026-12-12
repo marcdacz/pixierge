@@ -20,6 +20,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Browse: Story = {};
+export const LongFolderName: Story = { args: { longFolderName: true } };
+export const ManyChildFolders: Story = { args: { manyChildFolders: true } };
 export const FirstFolder: Story = { args: { initialState: "empty" } };
 export const ReadingFolder: Story = { args: { initialState: "loading" } };
 export const UnavailableFolder: Story = {

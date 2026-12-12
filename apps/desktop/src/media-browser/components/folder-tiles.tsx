@@ -20,11 +20,18 @@ export function FolderTiles({
         <Button
           key={folder.id}
           className="folder-tile"
+          title={folder.name}
+          aria-label={`${folder.name} ${folder.count.toLocaleString()} ${folder.count === 1 ? "image" : "images"}`}
           onClick={() => onOpen(folder.id)}
         >
-          <FolderOpen size={18} />
-          <span className="folder-tile-name">{folder.name}</span>
-          <small>{folder.count.toLocaleString()}</small>
+          <FolderOpen size={20} aria-hidden="true" />
+          <span className="folder-tile-text">
+            <strong className="folder-tile-name">{folder.name}</strong>
+            <small>
+              {folder.count.toLocaleString()}{" "}
+              {folder.count === 1 ? "image" : "images"}
+            </small>
+          </span>
         </Button>
       ))}
     </div>

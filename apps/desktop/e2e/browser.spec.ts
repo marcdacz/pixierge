@@ -19,6 +19,167 @@ test("mobile navigation appears at the desktop minimum width", async ({
     ),
   ).toBe(true);
 });
+test("approved breadcrumbs, folder cards and truncation hold at desktop and mobile widths", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(story("browse"));
+  const path = page.getByRole("navigation", { name: "Folder path" });
+  await expect(path).toContainText("Field notes");
+  const tile = page.getByRole("button", { name: "Alpine 24 images" });
+  await expect(tile).toBeVisible();
+  expect(await tile.evaluate((node) => getComputedStyle(node).minHeight)).toBe(
+    "56px",
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+
+  await tile.click();
+  await page.getByRole("button", { name: "2026 6 images" }).click();
+  await page.getByRole("button", { name: "December 6 images" }).click();
+  await page.getByRole("button", { name: "Camp 6 images" }).click();
+  const more = page.getByRole("button", { name: "Show 2 hidden folders" });
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(
+    page.getByRole("dialog", { name: "Hidden folders" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("dialog", { name: "Hidden folders" }),
+  ).toHaveCount(0);
+  expect(await more.evaluate((node) => document.activeElement === node)).toBe(
+    true,
+  );
+
+  await more.focus();
+  await page.keyboard.press("Space");
+  const hidden = page.getByRole("dialog", { name: "Hidden folders" });
+  await expect(hidden).toBeVisible();
+  await hidden.getByRole("button", { name: "Alpine" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Alpine" })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Folder path" }),
+  ).toBeFocused();
+  await page
+    .getByRole("navigation", { name: "Folder path" })
+    .getByRole("button", { name: "Field notes" })
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Field notes" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Folder path" }),
+  ).toBeFocused();
+
+  await page.goto(story("long-folder-name"));
+  const longTitle = page.locator(".title-row h1");
+  await expect(longTitle).toContainText("hand-written index");
+  const metrics = await longTitle.evaluate((node) => {
+    const title = node as HTMLElement;
+    const tools = document.querySelector(".toolbar-tools") as HTMLElement;
+    return {
+      overflow: getComputedStyle(title).textOverflow,
+      clipped: title.scrollWidth > title.clientWidth,
+      titleRight: title.getBoundingClientRect().right,
+      toolsLeft: tools.getBoundingClientRect().left,
+      pageOverflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(metrics.overflow).toBe("ellipsis");
+  expect(metrics.clipped).toBe(true);
+  expect(metrics.titleRight).toBeLessThan(metrics.toolsLeft);
+  expect(metrics.pageOverflow).toBe(0);
+
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(story("long-folder-name"));
+  const mid = await page.locator(".title-row h1").evaluate((node) => {
+    const title = node as HTMLElement;
+    const tools = document.querySelector(".toolbar-tools") as HTMLElement;
+    return {
+      clipped: title.scrollWidth > title.clientWidth,
+      titleRight: title.getBoundingClientRect().right,
+      toolsLeft: tools.getBoundingClientRect().left,
+      pageOverflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(mid.clipped).toBe(true);
+  expect(mid.titleRight).toBeLessThan(mid.toolsLeft);
+  expect(mid.pageOverflow).toBe(0);
+
+  await page.goto(story("many-child-folders"));
+  const strip = page.getByRole("group", { name: "Subfolders in Field notes" });
+  await expect(strip.locator(".folder-tile")).toHaveCount(12);
+  await expect(strip).toContainText("Showing the first 12 subfolders");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(story("many-child-folders"));
+  const bounded = await page.locator(".folder-strip").evaluate((node) => ({
+    overflowY: getComputedStyle(node).overflowY,
+    scrollHeight: node.scrollHeight,
+    clientHeight: node.clientHeight,
+    maxHeight: getComputedStyle(node).maxHeight,
+  }));
+  expect(bounded.overflowY).toBe("auto");
+  expect(bounded.scrollHeight).toBeGreaterThan(bounded.clientHeight);
+  expect(bounded.maxHeight).toBe("211px");
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(story("browse"));
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(story("browse"));
+  const columns = await page
+    .locator(".folder-tiles")
+    .evaluate(
+      (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length,
+    );
+  expect(columns).toBe(2);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  const cardGap = await page.evaluate(() => {
+    const strip = document
+      .querySelector(".folder-strip")!
+      .getBoundingClientRect();
+    const grid = document
+      .querySelector(".grid-scroll")!
+      .getBoundingClientRect();
+    return Math.round(grid.top - strip.bottom);
+  });
+  expect(cardGap).toBe(12);
+
+  for (const width of [640, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(story("long-folder-name"));
+    const trigger = page.getByRole("button", { name: /^Switch folder:/ });
+    const label = page.locator(".folder-switch-name");
+    const mobileTitle = await label.evaluate((node) => ({
+      overflow: getComputedStyle(node).textOverflow,
+      clipped: node.scrollWidth > node.clientWidth,
+      pageOverflow: document.documentElement.scrollWidth - innerWidth,
+    }));
+    expect(mobileTitle.overflow).toBe("ellipsis");
+    expect(mobileTitle.clipped).toBe(true);
+    expect(mobileTitle.pageOverflow).toBe(0);
+    expect(await trigger.getAttribute("aria-label")).toContain(
+      "hand-written index",
+    );
+  }
+});
+
 test("undo safely removes an active copied image and clears a later selection", async ({
   page,
 }) => {
@@ -38,7 +199,9 @@ test("undo safely removes an active copied image and clears a later selection", 
   ).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("1 image", { exact: true })).toBeVisible();
+  await expect(
+    page.locator(".browser-toolbar .title-row > span"),
+  ).toContainText("1 image");
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await page.getByRole("button", { name: "Select all" }).click();
   await page.getByRole("button", { name: "Copy", exact: true }).click();

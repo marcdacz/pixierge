@@ -15,6 +15,7 @@ import { HeaderSearch, NotificationBell, ThemeToggle } from "@pixierge/ui";
 import { FolderSidebar } from "./components/folder-sidebar";
 import { GridViewControls, PhotoModeToggle } from "@pixierge/ui";
 import { BrowserToolbar } from "./components/browser-toolbar";
+import { FolderBreadcrumbs } from "./components/folder-breadcrumbs";
 import { ImageGrid } from "./components/image-grid";
 import { FolderSwitcher } from "./components/folder-switcher";
 import { FolderTiles, FOLDER_TILE_LIMIT } from "./components/folder-tiles";
@@ -209,11 +210,9 @@ export function MediaBrowserSession({
     catalogController.scan.itemsAdded === 0 &&
     (catalogController.scan.unsupportedFiles ?? 0) > 0,
   );
-  const childFolders = catalogEnabled
-    ? library.folders
-        .filter((entry) => entry.parentId === folder?.id)
-        .sort((left, right) => left.name.localeCompare(right.name))
-    : [];
+  const childFolders = library.folders
+    .filter((entry) => entry.parentId === folder?.id)
+    .sort((left, right) => left.name.localeCompare(right.name));
   // A folder whose photos live in its subfolders is not empty: offer the
   // direct path into them instead of the no-images/add-source copy.
   const childrenOnly = Boolean(
@@ -275,6 +274,7 @@ export function MediaBrowserSession({
       {notice && undo && <button onClick={undoAction}>Undo</button>}
     </div>
   );
+  const headerCount = catalogEnabled ? totalItems : items.length;
   return (
     <div
       ref={browserRoot}
@@ -364,7 +364,7 @@ export function MediaBrowserSession({
                     folders={library.folders}
                     selected={selected}
                     name={folder?.name || "Media"}
-                    count={items.length}
+                    count={headerCount}
                     busy={state === "loading"}
                     onSelect={selectFolder}
                     onExpand={(id) => void catalogController.expandFolder(id)}
@@ -403,14 +403,18 @@ export function MediaBrowserSession({
                     />
                   </div>
                 </div>
+                <FolderBreadcrumbs
+                  folder={folder}
+                  folders={library.folders}
+                  onSelect={selectFolder}
+                />
                 <div className="desktop-browser-toolbar">
                   <BrowserToolbar
                     leading={restoreFolders}
                     photosOnly={photosOnly}
                     onTogglePhotoMode={togglePhotoMode}
                     name={folder?.name || "Your images"}
-                    path={folder?.path || "Media"}
-                    count={items.length}
+                    count={headerCount}
                     size={size}
                     onSize={setSize}
                     onSelect={() => selection.begin()}
@@ -476,7 +480,7 @@ export function MediaBrowserSession({
               </div>
             ) : state === "ready" && items.length > 0 ? (
               <>
-                {catalogEnabled &&
+                {!selection.mode &&
                   childFolders.length > 0 &&
                   !deferredSearch.trim() && (
                     <div
@@ -486,9 +490,7 @@ export function MediaBrowserSession({
                     >
                       <FolderTiles
                         folders={childFolders}
-                        onOpen={(folderId) =>
-                          void catalogController.selectFolder(folderId)
-                        }
+                        onOpen={selectFolder}
                       />
                       {childFolders.length > FOLDER_TILE_LIMIT && (
                         <span className="supported-types">
@@ -550,7 +552,13 @@ export function MediaBrowserSession({
                     </span>
                     <h2>This folder has subfolders</h2>
                     <p>Choose a subfolder to see its images.</p>
-                    <div className="state-actions">
+                    <div
+                      className={
+                        childFolders.length
+                          ? "state-actions folder-state-actions"
+                          : "state-actions"
+                      }
+                    >
                       {childFolders.length ? (
                         <FolderTiles
                           folders={childFolders}

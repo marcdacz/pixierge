@@ -20,31 +20,168 @@
   justify-content: space-between;
   align-items: center;
   gap: 24px;
-  padding: 24px 0;
+  padding: 24px 0 16px;
   flex-shrink: 0;
+}
+.browser-heading {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.browser-heading > div {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .title-row {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--space-1);
+  min-width: 0;
 }
 .title-row h1 {
+  min-width: 0;
+  max-width: min(100%, 44ch);
+  overflow: hidden;
   font-size: 22px;
   line-height: 1.2;
   letter-spacing: -0.02em;
   margin: 0;
   font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .title-row > span {
+  flex-shrink: 0;
   font-size: 12px;
   color: var(--content-subtle);
   font-variant-numeric: tabular-nums;
 }
 .toolbar-tools {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 16px;
   color: var(--content-muted);
+}
+.folder-breadcrumbs {
+  position: relative;
+  flex-shrink: 0;
+  min-width: 0;
+  margin: 0 0 var(--space-2);
+  color: var(--content-muted);
+  font-size: 12px;
+}
+.folder-breadcrumbs:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.folder-breadcrumb-track {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+.folder-breadcrumb-segment {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.folder-breadcrumb-segment.is-current {
+  flex: 1 1 auto;
+}
+.folder-breadcrumb-segment svg {
+  flex-shrink: 0;
+  color: var(--content-subtle);
+}
+.folder-breadcrumb-link {
+  flex: 0 0 auto;
+  max-width: min(16ch, 100%);
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--content-muted);
+  font: inherit;
+  padding: 2px 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-breadcrumb-link:hover {
+  background: var(--surface-hover);
+  color: var(--content);
+}
+.folder-breadcrumb-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.folder-breadcrumb-current {
+  flex: 1 1 auto;
+  min-width: 40px;
+  max-width: min(30ch, 100%);
+  overflow: hidden;
+  padding: 2px 4px;
+  color: var(--content);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-breadcrumb-more {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.folder-breadcrumb-ellipsis {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+.folder-breadcrumb-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: 260px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: 0 12px 24px #0004;
+}
+.folder-breadcrumb-menu {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-breadcrumb-menu button {
+  width: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--content);
+  font: inherit;
+  padding: 6px 8px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-breadcrumb-menu button:hover {
+  background: var(--surface-hover);
+}
+.folder-breadcrumb-menu button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .state-panel {
   display: flex;
@@ -197,17 +334,25 @@
   cursor: pointer;
   padding: 8px;
 }
-.browser-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+@media (min-width: 641px) {
+  .folder-breadcrumbs {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+    margin: var(--space-3) 0 var(--space-2);
+  }
+  .desktop-browser-toolbar .browser-toolbar {
+    align-items: flex-start;
+    padding: 0 0 var(--space-4);
+  }
+  .desktop-browser-toolbar .toolbar-tools {
+    align-self: flex-start;
+  }
 }
-.breadcrumb {
-  margin: 0 0 8px;
-  font-size: 12px;
-  color: var(--content-subtle);
-  overflow-wrap: anywhere;
+@media (min-width: 641px) and (max-width: 900px) {
+  .folder-breadcrumbs {
+    margin-top: var(--space-4);
+  }
 }
 @media (max-width: 900px) {
   .pixierge {
@@ -225,10 +370,18 @@
   }
 }
 @media (max-width: 640px) {
+  .folder-breadcrumb-link {
+    max-width: min(12ch, 100%);
+  }
+  .folder-breadcrumb-current {
+    max-width: min(18ch, 100%);
+  }
   .browser-toolbar {
     padding: 16px 0;
   }
   .title-row h1 {
+    width: 100%;
+    max-width: 100%;
     font-size: 20px;
   }
   .toolbar-tools > svg {
