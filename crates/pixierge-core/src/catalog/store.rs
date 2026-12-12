@@ -31,6 +31,7 @@ pub struct CatalogStore {
     path: PathBuf,
     state: StoreState,
     connection: Option<Connection>,
+    reopenable: bool,
 }
 
 impl CatalogStore {
@@ -45,12 +46,47 @@ impl CatalogStore {
                     schema_version: schema::CURRENT_SCHEMA_VERSION,
                 },
                 connection: Some(connection),
+                reopenable: true,
             },
             Err(state) => Self {
                 path,
                 state,
                 connection: None,
+                reopenable: true,
             },
+        }
+    }
+
+    /// A store that cannot be reopened from this process, such as one whose
+    /// application data directory could not be prepared at startup.
+    pub fn unavailable(path: impl Into<PathBuf>, detail: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            state: StoreState::Unavailable {
+                detail: detail.into(),
+            },
+            connection: None,
+            reopenable: false,
+        }
+    }
+
+    /// Retry the open once. A newer schema, a damaged file and an unprepared
+    /// startup directory are not silently reclassified by this call.
+    pub fn reopen(&mut self) {
+        if !self.reopenable || matches!(self.state, StoreState::Ready { .. }) {
+            return;
+        }
+        match Self::connect(&self.path) {
+            Ok(connection) => {
+                self.state = StoreState::Ready {
+                    schema_version: schema::CURRENT_SCHEMA_VERSION,
+                };
+                self.connection = Some(connection);
+            }
+            Err(state) => {
+                self.state = state;
+                self.connection = None;
+            }
         }
     }
 
@@ -547,5 +583,27 @@ mod tests {
             b"orphan-wal",
             "the preserved sidecar stem is left alone"
         );
+    }
+
+    #[test]
+    fn reopen_recovers_a_file_failure_but_not_an_unprepared_startup() {
+        let scratch = Scratch::new("reopen");
+        let blocker = scratch.path().join("later");
+        fs::write(&blocker, b"not a directory").unwrap();
+        let missing = blocker.join("catalog.sqlite3");
+        let mut store = CatalogStore::open(&missing);
+        assert!(matches!(store.state(), StoreState::Unavailable { .. }));
+        fs::remove_file(&blocker).unwrap();
+        fs::create_dir_all(&blocker).unwrap();
+        store.reopen();
+        assert!(matches!(store.state(), StoreState::Ready { .. }));
+
+        let mut blocked =
+            CatalogStore::unavailable(scratch.path().join("catalog.sqlite3"), "no app data");
+        blocked.reopen();
+        match blocked.state() {
+            StoreState::Unavailable { detail } => assert_eq!(detail, "no app data"),
+            other => panic!("unexpected state {other:?}"),
+        }
     }
 }

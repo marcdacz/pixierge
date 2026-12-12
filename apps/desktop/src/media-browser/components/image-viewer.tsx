@@ -10,6 +10,7 @@ import {
   ImageOff,
 } from "lucide-react";
 import type { MediaItem } from "../model";
+import type { PreviewLease } from "../catalog-preview";
 import { Button } from "@pixierge/ui";
 export function ImageViewer({
   items,
@@ -17,12 +18,15 @@ export function ImageViewer({
   onNavigate,
   onClose,
   notice,
+  loadFull,
 }: {
   items: MediaItem[];
   index: number;
   onNavigate: (index: number) => void;
   onClose: () => void;
   notice?: ReactNode;
+  /** Durable libraries read bounded original bytes by item id. */
+  loadFull?: (item: MediaItem) => PreviewLease;
 }) {
   const item = items[index];
   if (!item) return null;
@@ -41,10 +45,28 @@ export function ImageViewer({
         onNavigate={onNavigate}
         onClose={onClose}
         notice={notice}
+        loadFull={loadFull}
       />
     </div>
   );
 }
+
+function previewReason(error: unknown): string {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "PREVIEW_UNSUPPORTED") {
+    return "This format can’t be shown in the viewer.";
+  }
+  if (
+    code === "SOURCE_UNAVAILABLE" ||
+    code === "SOURCE_EXPIRED" ||
+    code === "ITEM_UNAVAILABLE" ||
+    code === "NOT_FOUND"
+  ) {
+    return "This image is no longer available.";
+  }
+  return "The file may have moved or cannot be decoded.";
+}
+
 function ViewerSurface({
   item,
   index,
@@ -52,6 +74,7 @@ function ViewerSurface({
   onNavigate,
   onClose,
   notice,
+  loadFull,
 }: {
   item: MediaItem;
   index: number;
@@ -59,10 +82,14 @@ function ViewerSurface({
   onNavigate: (index: number) => void;
   onClose: () => void;
   notice?: ReactNode;
+  loadFull?: (item: MediaItem) => PreviewLease;
 }) {
   const [zoom, setZoom] = useState(1),
     [pan, setPan] = useState({ x: 0, y: 0 }),
-    [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+    [status, setStatus] = useState<"loading" | "ready" | "error">("loading"),
+    [src, setSrc] = useState(item.full),
+    [reason, setReason] = useState(""),
+    [attempt, setAttempt] = useState(0);
   const stage = useRef<HTMLDivElement>(null),
     dialog = useRef<HTMLDivElement>(null),
     close = useRef<HTMLButtonElement>(null),
@@ -76,6 +103,48 @@ function ViewerSurface({
   useEffect(() => {
     close.current?.focus();
   }, []);
+  // A durable item has no browser URL: read its bounded preview bytes and
+  // show them, and finish in an explained error state if the read fails.
+  useEffect(() => {
+    if (item.full) {
+      setStatus("loading");
+      setSrc(item.full);
+      return;
+    }
+    if (!loadFull) {
+      setStatus("error");
+      setReason("This image can’t be opened from this library.");
+      return;
+    }
+    let live = true;
+    setStatus("loading");
+    setSrc("");
+    setReason("");
+    const lease = loadFull(item);
+    const timer = setTimeout(() => {
+      if (!live) return;
+      setStatus("error");
+      setReason("Loading this image took too long. Try again.");
+    }, 30_000);
+    lease.promise.then(
+      (url) => {
+        if (!live) return;
+        clearTimeout(timer);
+        setSrc(url);
+      },
+      (error) => {
+        if (!live) return;
+        clearTimeout(timer);
+        setStatus("error");
+        setReason(previewReason(error));
+      },
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      lease.release();
+    };
+  }, [attempt, item, loadFull]);
   useEffect(() => {
     const node = stage.current;
     if (!node) return;
@@ -175,10 +244,15 @@ function ViewerSurface({
           <div className="state-panel">
             <ImageOff />
             <h2>Image unavailable</h2>
-            <p>The file may have moved or cannot be decoded.</p>
+            <p>{reason || "The file may have moved or cannot be decoded."}</p>
             <Button
               onClick={() => {
-                setStatus("loading");
+                if (item.full) {
+                  setStatus("loading");
+                } else {
+                  setReason("");
+                  setAttempt((value) => value + 1);
+                }
               }}
             >
               Try again
@@ -187,12 +261,15 @@ function ViewerSurface({
         ) : (
           <img
             className="full-image"
-            src={item.full}
+            src={src}
             alt={item.name}
             decoding="async"
             draggable={false}
             onLoad={() => setStatus("ready")}
-            onError={() => setStatus("error")}
+            onError={() => {
+              setStatus("error");
+              setReason("The file may have moved or cannot be decoded.");
+            }}
             style={{
               transform: `translate3d(${pan.x}px,${pan.y}px,0) scale(${zoom})`,
               opacity: status === "ready" ? 1 : 0,

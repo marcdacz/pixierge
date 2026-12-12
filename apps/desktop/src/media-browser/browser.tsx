@@ -1,5 +1,5 @@
 import { useTheme } from "../use-theme";
-import { lazy, Suspense, useId } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef } from "react";
 import {
   FolderPlus,
   FolderOpen,
@@ -17,6 +17,7 @@ import { GridViewControls, PhotoModeToggle } from "@pixierge/ui";
 import { BrowserToolbar } from "./components/browser-toolbar";
 import { ImageGrid } from "./components/image-grid";
 import { FolderSwitcher } from "./components/folder-switcher";
+import { FolderTiles, FOLDER_TILE_LIMIT } from "./components/folder-tiles";
 import {
   SelectionHeader,
   SelectionActions,
@@ -26,20 +27,113 @@ import {
   useBrowserSession,
   type BrowserSessionOptions,
 } from "./use-browser-session";
+import { useCatalogSession } from "./use-catalog-session";
+import type { ReplacementPrompt, ScanStatus } from "./use-catalog-session";
+import type { MediaItem } from "./model";
+import { catalog as catalogBridge } from "./tauri-transport";
 const ImageViewer = lazy(() =>
   import("./components/image-viewer").then((module) => ({
     default: module.ImageViewer,
   })),
 );
+
+/** Progress copy uses the counters the engine reported and never a total. */
+function scanMessage(scan: ScanStatus): string {
+  switch (scan.state) {
+    case "running":
+      return `Importing… ${scan.itemsAdded.toLocaleString()} images found so far.`;
+    case "cancelling":
+      return `Cancelling… ${scan.itemsAdded.toLocaleString()} images kept.`;
+    case "interrupted":
+      return `Import was interrupted. ${scan.itemsAdded.toLocaleString()} images are saved.`;
+    case "cancelled":
+      return `Import cancelled. ${scan.itemsAdded.toLocaleString()} images kept.`;
+    case "failed":
+      return scan.unfinalized
+        ? "The import stopped before it could be saved. Retry to finish it."
+        : `Import failed. ${scan.itemsAdded.toLocaleString()} images are saved.`;
+    case "partial":
+      return `Import finished with skips. ${scan.itemsAdded.toLocaleString()} images added.`;
+    default:
+      return `Import finished. ${scan.itemsAdded.toLocaleString()} images added.`;
+  }
+}
+
+/** The reason a partial or failed run keeps beside its banner. */
+function scanDetail(scan: ScanStatus): string | null {
+  if (scan.state === "partial" && scan.partialReasons?.length) {
+    return `Skipped: ${scan.partialReasons.join("; ")}.`;
+  }
+  if (scan.state === "failed" && scan.unfinalized) {
+    return "The saved import will show as interrupted after reopening Pixierge.";
+  }
+  if (scan.state === "failed" && scan.reason) return scan.reason;
+  return null;
+}
+
+function ReplacementDialog({
+  prompt,
+  busy,
+  onConfirm,
+  onDismiss,
+}: {
+  prompt: ReplacementPrompt | null;
+  busy: boolean;
+  onConfirm: () => Promise<void>;
+  onDismiss: () => void;
+}) {
+  const titleId = useId();
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (prompt) ref.current?.showModal();
+    else ref.current?.close();
+  }, [prompt]);
+  return (
+    <dialog
+      ref={ref}
+      className="folder-dialog"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        if (busy) event.preventDefault();
+        else onDismiss();
+      }}
+    >
+      <div className="dialog-heading">
+        <h2 id={titleId}>Replace this library?</h2>
+      </div>
+      <p>{prompt?.message}</p>
+      <p>
+        A different folder is now at this location. Your existing images stay
+        listed until you import again.
+      </p>
+      <div className="dialog-actions">
+        <Button disabled={busy} onClick={onDismiss}>
+          Keep current
+        </Button>
+        <Button
+          variant="primary"
+          loading={busy}
+          onClick={() => void onConfirm()}
+        >
+          Use this folder
+        </Button>
+      </div>
+    </dialog>
+  );
+}
 export function MediaBrowserSession({
   theme: initialTheme = "dark",
   persistTheme = false,
+  catalog: catalogEnabled = false,
   ...options
 }: BrowserSessionOptions & {
   theme?: "dark" | "light";
   persistTheme?: boolean;
+  /** Durable-library mode. The web harness keeps the local-file flow. */
+  catalog?: boolean;
 }) {
   const { theme, toggleTheme } = useTheme(initialTheme, persistTheme);
+  const catalogController = useCatalogSession(catalogEnabled, catalogBridge);
   const sidebarId = useId(),
     folderTitleId = useId();
   const {
@@ -83,7 +177,84 @@ export function MediaBrowserSession({
     navigate,
     undo,
     undoAction,
-  } = useBrowserSession(options);
+    previewCache,
+    totalItems,
+  } = useBrowserSession(
+    options,
+    catalogEnabled ? catalogController : undefined,
+  );
+  const addFolder = catalogEnabled
+    ? () => void catalogController.addFolder()
+    : () => picker.current?.showModal();
+  const loadFull = useCallback(
+    (entry: MediaItem) =>
+      previewCache
+        ? previewCache.acquireFull({
+            id: entry.previewId ?? entry.id,
+            extension: entry.extension,
+          })
+        : {
+            promise: Promise.reject(new Error("Preview cache unavailable.")),
+            release: () => {},
+          },
+    [previewCache],
+  );
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const previousScanState = useRef<string | null>(null);
+  // Distinct from an empty folder: a finished import that skipped every file
+  // because none had a supported extension, using the approved diagnostics.
+  const noSupportedImages = Boolean(
+    catalogEnabled &&
+    catalogController.scan?.state === "completed" &&
+    catalogController.scan.itemsAdded === 0 &&
+    (catalogController.scan.unsupportedFiles ?? 0) > 0,
+  );
+  const childFolders = catalogEnabled
+    ? library.folders
+        .filter((entry) => entry.parentId === folder?.id)
+        .sort((left, right) => left.name.localeCompare(right.name))
+    : [];
+  // A folder whose photos live in its subfolders is not empty: offer the
+  // direct path into them instead of the no-images/add-source copy.
+  const childrenOnly = Boolean(
+    catalogEnabled &&
+    folder &&
+    !search.trim() &&
+    items.length === 0 &&
+    ((folder.childCount ?? 0) > 0 || childFolders.length > 0),
+  );
+  useEffect(() => {
+    if (!catalogEnabled) return;
+    const state = catalogController.scan?.state ?? null;
+    const prior = previousScanState.current;
+    previousScanState.current = state;
+    if (
+      prior &&
+      ["running", "cancelling"].includes(prior) &&
+      state &&
+      ["cancelled", "failed", "partial", "completed"].includes(state)
+    ) {
+      // The control the user pressed may have been replaced by the terminal
+      // row; keep focus on the row's next action instead of the document.
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (
+          !active ||
+          active === document.body ||
+          !(active as HTMLElement).isConnected
+        )
+          retryButton.current?.focus();
+      });
+    }
+  }, [catalogEnabled, catalogController.scan?.state]);
+  function retryCatalogImport() {
+    void catalogController.retryImport();
+    // The import row replaces its own control; return focus to the grid the
+    // import is updating.
+    requestAnimationFrame(() =>
+      browserRoot.current?.querySelector<HTMLElement>(".grid-scroll")?.focus(),
+    );
+  }
   const restoreFolders = sidebarCollapsed ? (
     <Button
       className="sidebar-restore"
@@ -158,7 +329,10 @@ export function MediaBrowserSession({
             folders={library.folders}
             selected={selected}
             onSelect={selectFolder}
-            onAdd={() => picker.current?.showModal()}
+            onExpand={(id) => void catalogController.expandFolder(id)}
+            onLoadMore={(id) => void catalogController.loadMoreFolders(id)}
+            moreFolders={catalogController.folderCursors}
+            onAdd={addFolder}
             busy={state === "loading" || selection.mode}
           />
           <main className="browser-main">
@@ -193,7 +367,12 @@ export function MediaBrowserSession({
                     count={items.length}
                     busy={state === "loading"}
                     onSelect={selectFolder}
-                    onAdd={() => picker.current?.showModal()}
+                    onExpand={(id) => void catalogController.expandFolder(id)}
+                    onLoadMore={(id) =>
+                      void catalogController.loadMoreFolders(id)
+                    }
+                    moreFolders={catalogController.folderCursors}
+                    onAdd={addFolder}
                   />
                   <div className="mobile-toolbar-actions">
                     <Button
@@ -244,19 +423,95 @@ export function MediaBrowserSession({
                 </div>
               </>
             )}
-            {state === "ready" && items.length > 0 ? (
-              <ImageGrid
-                key={`${selected}:${deferredSearch.trim().toLocaleLowerCase()}`}
-                items={items}
-                size={size}
-                photosOnly={photosOnly}
-                onOpen={open}
-                restoreId={restoreId}
-                selecting={selection.mode}
-                isSelected={selection.isSelected}
-                onToggle={selection.toggle}
-                onBegin={selection.begin}
-              />
+            {catalogEnabled &&
+            (catalogController.phase === "recoveryRequired" ||
+              catalogController.phase === "unavailable") ? (
+              <div className="state-panel" role="alert">
+                <AlertCircle size={32} />
+                <h2>
+                  {catalogController.phase === "recoveryRequired"
+                    ? catalogController.canRebuildStore
+                      ? "The library store is damaged"
+                      : "This library needs a newer Pixierge"
+                    : "The library store can’t be opened"}
+                </h2>
+                <p>{catalogController.error}</p>
+                {catalogController.phase === "recoveryRequired" ? (
+                  catalogController.canRebuildStore ? (
+                    <>
+                      <div className="state-actions">
+                        <Button
+                          variant="primary"
+                          loading={catalogController.busy}
+                          onClick={() => void catalogController.rebuild()}
+                        >
+                          Start a new library
+                        </Button>
+                      </div>
+                      <p className="supported-types">
+                        The damaged file is kept beside the new one.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="supported-types">
+                      Update Pixierge to open it. Your existing library stays
+                      unchanged.
+                    </p>
+                  )
+                ) : (
+                  <>
+                    <div className="state-actions">
+                      <Button
+                        onClick={() => void catalogController.retryStartup()}
+                      >
+                        Try again
+                      </Button>
+                    </div>
+                    <p className="supported-types">
+                      If this persists, fix the folder permissions and reopen
+                      Pixierge.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : state === "ready" && items.length > 0 ? (
+              <>
+                {catalogEnabled &&
+                  childFolders.length > 0 &&
+                  !deferredSearch.trim() && (
+                    <div
+                      className="folder-strip"
+                      role="group"
+                      aria-label={`Subfolders in ${folder?.name ?? "this folder"}`}
+                    >
+                      <FolderTiles
+                        folders={childFolders}
+                        onOpen={(folderId) =>
+                          void catalogController.selectFolder(folderId)
+                        }
+                      />
+                      {childFolders.length > FOLDER_TILE_LIMIT && (
+                        <span className="supported-types">
+                          Showing the first {FOLDER_TILE_LIMIT} subfolders. Open
+                          the sidebar for the rest.
+                        </span>
+                      )}
+                    </div>
+                  )}
+                <ImageGrid
+                  key={`${selected}:${deferredSearch.trim().toLocaleLowerCase()}`}
+                  items={items}
+                  size={size}
+                  photosOnly={photosOnly}
+                  previewCache={previewCache}
+                  onOpen={open}
+                  restoreId={restoreId}
+                  selecting={selection.mode}
+                  isSelected={selection.isSelected}
+                  onToggle={selection.toggle}
+                  onBegin={selection.begin}
+                />
+              </>
             ) : (
               <div className="state-panel">
                 {state === "loading" ? (
@@ -273,10 +528,7 @@ export function MediaBrowserSession({
                     <p>{error}</p>
                     <div className="state-actions">
                       <Button onClick={retryRead}>Try again</Button>
-                      <Button
-                        variant="primary"
-                        onClick={() => picker.current?.showModal()}
-                      >
+                      <Button variant="primary" onClick={addFolder}>
                         Choose another folder
                       </Button>
                     </div>
@@ -290,6 +542,55 @@ export function MediaBrowserSession({
                       {folder?.name || "this folder"}.
                     </p>
                     <Button onClick={() => setSearch("")}>Clear search</Button>
+                  </>
+                ) : childrenOnly ? (
+                  <>
+                    <span className="empty-icon">
+                      <FolderOpen size={36} />
+                    </span>
+                    <h2>This folder has subfolders</h2>
+                    <p>Choose a subfolder to see its images.</p>
+                    <div className="state-actions">
+                      {childFolders.length ? (
+                        <FolderTiles
+                          folders={childFolders}
+                          onOpen={(folderId) =>
+                            void catalogController.selectFolder(folderId)
+                          }
+                        />
+                      ) : (
+                        <Button
+                          onClick={() =>
+                            folder &&
+                            void catalogController.expandFolder(folder.id)
+                          }
+                        >
+                          Show subfolders
+                        </Button>
+                      )}
+                    </div>
+                    {childFolders.length > FOLDER_TILE_LIMIT && (
+                      <span className="supported-types">
+                        Showing the first {FOLDER_TILE_LIMIT} subfolders. Open
+                        the sidebar for the rest.
+                      </span>
+                    )}
+                  </>
+                ) : noSupportedImages ? (
+                  <>
+                    <Images size={32} />
+                    <h2>No supported images</h2>
+                    <p>
+                      This folder has files, but none are image formats Pixierge
+                      can open. Add a different folder.
+                    </p>
+                    <Button variant="primary" onClick={addFolder}>
+                      <FolderPlus size={18} />
+                      Add a different folder
+                    </Button>
+                    <span className="supported-types">
+                      JPEG · PNG · WebP · GIF · AVIF · BMP · HEIC · TIFF
+                    </span>
                   </>
                 ) : (
                   <>
@@ -312,10 +613,7 @@ export function MediaBrowserSession({
                         </>
                       )}
                     </p>
-                    <Button
-                      variant="primary"
-                      onClick={() => picker.current?.showModal()}
-                    >
+                    <Button variant="primary" onClick={addFolder}>
                       <FolderPlus size={18} />
                       {library.folders.length
                         ? "Add a folder"
@@ -328,10 +626,108 @@ export function MediaBrowserSession({
                 )}
               </div>
             )}
+            {catalogEnabled && catalogController.notice && (
+              <div className="catalog-banner" role="status">
+                <p>{catalogController.notice}</p>
+              </div>
+            )}
+            {catalogEnabled && catalogController.overlap && (
+              <div className="catalog-banner" role="status">
+                <p>
+                  This folder overlaps “{catalogController.overlap.displayName}
+                  ”. Choose a different folder, or open the library you already
+                  have.
+                </p>
+                <div className="catalog-banner-actions">
+                  <Button onClick={() => void catalogController.openOverlap()}>
+                    Open {catalogController.overlap.displayName}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={catalogController.dismissOverlap}
+                  >
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
+            {catalogEnabled && state === "ready" && catalogController.error && (
+              <div className="catalog-banner" role="alert">
+                <p>{catalogController.error}</p>
+                <div className="catalog-banner-actions">
+                  <Button onClick={addFolder}>Try again</Button>
+                </div>
+              </div>
+            )}
+            {catalogEnabled &&
+              state === "ready" &&
+              catalogController.recovery && (
+                <div className="catalog-banner" role="alert">
+                  <p>{catalogController.recovery.message}</p>
+                  <div className="catalog-banner-actions">
+                    <Button
+                      onClick={() => void catalogController.retryRecovery()}
+                    >
+                      Try again
+                    </Button>
+                  </div>
+                </div>
+              )}
+            {catalogEnabled &&
+              state === "ready" &&
+              catalogController.root &&
+              catalogController.root.availability !== "available" && (
+                <div className="catalog-banner" role="status">
+                  <p>
+                    This folder is no longer available. Choose it again to
+                    restore access.
+                  </p>
+                  <Button onClick={addFolder}>Choose folder</Button>
+                </div>
+              )}
+            {catalogEnabled && catalogController.scan && (
+              <div className="catalog-banner" role="status">
+                <p>{scanMessage(catalogController.scan)}</p>
+                {scanDetail(catalogController.scan) && (
+                  <p className="catalog-detail">
+                    {scanDetail(catalogController.scan)}
+                  </p>
+                )}
+                <div className="catalog-banner-actions">
+                  {catalogController.scan.state === "running" && (
+                    <Button
+                      onClick={cancelRead}
+                      disabled={catalogController.cancelPending}
+                    >
+                      Cancel import
+                    </Button>
+                  )}
+                  {["interrupted", "failed", "cancelled", "partial"].includes(
+                    catalogController.scan.state,
+                  ) && (
+                    <Button ref={retryButton} onClick={retryCatalogImport}>
+                      Retry
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+            {catalogEnabled && totalItems > items.length && (
+              <p className="catalog-count" role="status">
+                Showing {items.length.toLocaleString()} of{" "}
+                {totalItems.toLocaleString()} images in this folder.
+              </p>
+            )}
             {selection.mode && (
               <SelectionActions
                 count={selection.count}
                 busy={actionBusy}
+                disabled={catalogEnabled}
+                note={
+                  catalogEnabled
+                    ? "File actions aren’t available yet. Your images stay unchanged."
+                    : undefined
+                }
                 onAction={beginAction}
                 onInvert={selection.invert}
                 onClear={selection.clear}
@@ -354,6 +750,7 @@ export function MediaBrowserSession({
             onNavigate={navigate}
             onClose={close}
             notice={feedback}
+            loadFull={catalogEnabled ? loadFull : undefined}
           />
         </Suspense>
       )}
@@ -406,6 +803,14 @@ export function MediaBrowserSession({
           e.target.value = "";
         }}
       />
+      {catalogEnabled && (
+        <ReplacementDialog
+          prompt={catalogController.replacement}
+          busy={catalogController.busy}
+          onConfirm={catalogController.confirmReplacement}
+          onDismiss={catalogController.dismissReplacement}
+        />
+      )}
       {action && (
         <SessionActionDialog
           action={action}

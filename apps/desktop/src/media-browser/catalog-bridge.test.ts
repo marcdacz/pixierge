@@ -1,0 +1,397 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  CatalogError,
+  LAST_LIBRARY_KEY,
+  ScanRegistry,
+  chooseStartupRoot,
+  clearRememberedSourceId,
+  createCatalogBridge,
+  MAX_REMEMBERED_DEPTH,
+  parseRememberedFolder,
+  parseScanEnvelope,
+  readRememberedSourceId,
+  rememberSourceId,
+  toLibrary,
+  type RootSummary,
+  type ScanEvent,
+  type Transport,
+} from "./catalog-bridge";
+
+const TOKEN = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60";
+
+function started(overrides: Partial<ScanEvent> = {}): ScanEvent {
+  return {
+    event: "scan.started",
+    jobId: "job-1",
+    sourceId: "source-1",
+    runId: "run-1",
+    batchSize: 100,
+    phase: "discovery",
+    batch: 0,
+    foldersSeen: 0,
+    itemsSeen: 0,
+    itemsAdded: 0,
+    batchFolders: 0,
+    batchItems: 0,
+    ...overrides,
+  };
+}
+
+function frame(seq: number, jobId = "job-1", sourceId = "source-1") {
+  return {
+    jobId,
+    sourceId,
+    runId: "run-1",
+    seq,
+    frame: started({ event: "scan.progress", jobId, sourceId, batch: seq }),
+  };
+}
+
+function outcome(seq: number) {
+  return {
+    jobId: "job-1",
+    sourceId: "source-1",
+    runId: "run-1",
+    seq,
+    outcome: {
+      state: "completed" as const,
+      jobId: "job-1",
+      sourceId: "source-1",
+      runId: "run-1",
+      foldersSeen: 1,
+      itemsSeen: 1,
+      itemsAdded: 1,
+      skipped: 0,
+      batchesCommitted: 1,
+      partialReasons: [],
+      revision: 1,
+      startedAt: "2026-12-12T00:00:00Z",
+      finishedAt: "2026-12-12T00:00:01Z",
+    },
+  };
+}
+
+function root(overrides: Partial<RootSummary> = {}): RootSummary {
+  return {
+    sourceId: "source-1",
+    displayName: "Pictures",
+    rootFolderId: "root-1",
+    availability: "available",
+    scanState: "completed",
+    revision: 2,
+    folderCount: 4,
+    itemCount: 8,
+    lastScan: null,
+    ...overrides,
+  };
+}
+
+function fakeTransport(
+  invoke: Transport["invoke"] = vi.fn(),
+  listen: Transport["listen"] = vi.fn(async () => () => {}),
+): Transport {
+  return { invoke, listen };
+}
+
+describe("scan envelopes", () => {
+  it("buffers a frame that beats its own invoke, then replays it in order", () => {
+    const registry = new ScanRegistry();
+    const seen: number[] = [];
+    registry.subscribe((job) => seen.push(job.lastSeq));
+    registry.receive(frame(2));
+    expect(seen).toEqual([]);
+    const job = registry.registerStarted(started());
+    expect(job.lastSeq).toBe(2);
+    expect(seen).toEqual([2]);
+    expect(registry.jobForSource("source-1")?.jobId).toBe("job-1");
+  });
+
+  it("ignores duplicate and backwards frames", () => {
+    const registry = new ScanRegistry();
+    let calls = 0;
+    registry.subscribe(() => calls++);
+    registry.registerStarted(started());
+    registry.receive(frame(2));
+    registry.receive(frame(2));
+    registry.receive(frame(2));
+    expect(calls).toBe(2); // the started job plus its one accepted frame
+    expect(registry.job("job-1")?.lastSeq).toBe(2);
+  });
+
+  it("marks a gap stale and accepts exactly one terminal message", () => {
+    const registry = new ScanRegistry();
+    registry.registerStarted(started());
+    registry.receive(frame(4));
+    const job = registry.job("job-1")!;
+    expect(job.stale).toBe(true);
+    registry.receive(outcome(5));
+    expect(job.terminal).toBe(true);
+    expect(job.outcome?.state).toBe("completed");
+    registry.receive(outcome(6));
+    registry.receive({
+      jobId: "job-1",
+      sourceId: "source-1",
+      runId: "run-1",
+      seq: 7,
+      error: { code: "STORE_UNAVAILABLE", message: "x", retryable: true },
+    });
+    expect(job.outcome?.state).toBe("completed");
+    expect(job.error).toBeUndefined();
+  });
+
+  it("never applies one library's frames to another", () => {
+    const registry = new ScanRegistry();
+    registry.registerStarted(started());
+    registry.receive(frame(2, "job-2", "source-2"));
+    expect(registry.job("job-1")?.lastSeq).toBe(1);
+    registry.registerStarted(started({ jobId: "job-2", sourceId: "source-2" }));
+    expect(registry.job("job-2")?.lastSeq).toBe(2);
+  });
+
+  it("rejects malformed envelopes", () => {
+    expect(parseScanEnvelope(null)).toBeNull();
+    expect(parseScanEnvelope({})).toBeNull();
+    expect(parseScanEnvelope(frame(1))).toBeNull();
+    expect(parseScanEnvelope({ ...frame(2), frame: undefined })).toBeNull();
+    expect(
+      parseScanEnvelope({ ...frame(2), outcome: outcome(3).outcome }),
+    ).toBeNull();
+  });
+});
+
+describe("bridge", () => {
+  it("refuses to invoke without a document token", async () => {
+    const invoke = vi.fn();
+    const bridge = createCatalogBridge(fakeTransport(invoke), () => null);
+    await expect(bridge.catalogStatus()).rejects.toMatchObject({
+      code: "SOURCE_EXPIRED",
+    });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("adds the token and returns payloads unchanged", async () => {
+    const invoke = vi.fn(async () => ({
+      status: "ok",
+      store: { state: "ready", schemaVersion: 1 },
+      capabilities: { fileActions: false, multipleRoots: true },
+      roots: [],
+    }));
+    const bridge = createCatalogBridge(fakeTransport(invoke), () => TOKEN);
+    const status = await bridge.catalogStatus();
+    expect(status.status).toBe("ok");
+    expect(invoke).toHaveBeenCalledWith("catalog_status", {
+      documentToken: TOKEN,
+    });
+  });
+
+  it("keeps the approved rejection envelope intact", async () => {
+    const invoke = vi.fn(async () => {
+      throw {
+        code: "SOURCE_OVERLAPS",
+        message: 'This folder overlaps "Pictures". Choose a different folder.',
+        retryable: false,
+        conflict: {
+          sourceId: "source-1",
+          displayName: "Pictures",
+          relation: "contained_by",
+        },
+      };
+    });
+    const bridge = createCatalogBridge(fakeTransport(invoke), () => TOKEN);
+    const error = await bridge.addLibrary().catch((caught) => caught);
+    expect(error).toBeInstanceOf(CatalogError);
+    expect(error.code).toBe("SOURCE_OVERLAPS");
+    expect(error.conflict?.displayName).toBe("Pictures");
+    expect(error.retryable).toBe(false);
+  });
+
+  it("installs the listeners once, before the first scan can exist", async () => {
+    const listen = vi.fn<Transport["listen"]>(async () => () => {});
+    const invoke = vi.fn(async (command: string) =>
+      command === "scan_source" ? started() : {},
+    );
+    const bridge = createCatalogBridge(
+      fakeTransport(invoke, listen),
+      () => TOKEN,
+    );
+    await bridge.ready();
+    await bridge.ready();
+    expect(listen).toHaveBeenCalledTimes(3);
+    expect(listen.mock.calls.map(([event]) => event)).toEqual([
+      "scan:event",
+      "scan:finished",
+      "scan:error",
+    ]);
+    const begin = await bridge.scanSource("source-1");
+    expect(begin.jobId).toBe("job-1");
+    expect(bridge.registry.job("job-1")?.lastSeq).toBe(1);
+  });
+
+  it("returns preview bytes and refuses a non-byte reply", async () => {
+    const bytes = new Uint8Array([1, 2, 3]).buffer;
+    const bridge = createCatalogBridge(
+      fakeTransport(vi.fn(async () => bytes)),
+      () => TOKEN,
+    );
+    expect(await bridge.readPreview("item-1")).toBe(bytes);
+
+    const wrong = createCatalogBridge(
+      fakeTransport(vi.fn(async () => ({ bytes: "base64" }))),
+      () => TOKEN,
+    );
+    await expect(wrong.readPreview("item-1")).rejects.toMatchObject({
+      code: "BRIDGE_ERROR",
+    });
+  });
+});
+
+describe("startup restore", () => {
+  function storage(initial: Record<string, string> = {}) {
+    const values = new Map(Object.entries(initial));
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+      values,
+    };
+  }
+
+  it("prefers the remembered library, then the first root", () => {
+    const roots = [root(), root({ sourceId: "source-2" })];
+    expect(chooseStartupRoot(roots, "source-2")?.sourceId).toBe("source-2");
+    expect(chooseStartupRoot(roots, "stale")?.sourceId).toBe("source-1");
+    expect(chooseStartupRoot([], "source-2")).toBeNull();
+  });
+
+  it("reads, writes and clears the preference without throwing", () => {
+    const store = storage();
+    expect(readRememberedSourceId(store)).toBeNull();
+    rememberSourceId("source-2", store);
+    expect(store.values.get(LAST_LIBRARY_KEY)).toBe("source-2");
+    expect(readRememberedSourceId(store)).toBe("source-2");
+    clearRememberedSourceId(store);
+    expect(readRememberedSourceId(store)).toBeNull();
+
+    const restricted = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+      removeItem: () => {
+        throw new Error("denied");
+      },
+    };
+    expect(readRememberedSourceId(restricted)).toBeNull();
+    expect(() => rememberSourceId("x", restricted)).not.toThrow();
+  });
+});
+
+describe("catalog payload mapping", () => {
+  it("builds the library from ids and counts only", () => {
+    const library = toLibrary(
+      root(),
+      [
+        {
+          id: "folder-1",
+          parentId: "root-1",
+          name: "Sub",
+          relativePath: "Sub",
+          depth: 1,
+          childFolderCount: 0,
+          itemCount: 2,
+          descendantItemCount: 2,
+        },
+      ],
+      [
+        {
+          id: "item-1",
+          folderId: "root-1",
+          name: "one.jpg",
+          extension: "jpg",
+          byteSize: 20,
+          modifiedAt: "2026-12-12T00:00:00Z",
+        },
+      ],
+    );
+    expect(library.folders[0]).toMatchObject({
+      id: "root-1",
+      name: "Pictures",
+      count: 8,
+    });
+    expect(library.folders[1]).toMatchObject({
+      id: "folder-1",
+      parentId: "root-1",
+      count: 2,
+    });
+    expect(library.items[0]).toMatchObject({
+      id: "item-1",
+      previewId: "item-1",
+      extension: "jpg",
+      thumbnail: "",
+      full: "",
+    });
+    expect(library.items[0].sourceFile).toBeUndefined();
+  });
+});
+
+describe("remembered folder preference", () => {
+  const sourceId = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e61";
+  const folderId = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e63";
+  const ancestor = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e62";
+  const encode = (value: unknown) => JSON.stringify(value);
+
+  it("accepts catalog ids with a short ancestor chain", () => {
+    expect(
+      parseRememberedFolder(
+        encode({ sourceId, folderId, ancestors: [ancestor] }),
+      ),
+    ).toEqual({ sourceId, folderId, ancestors: [ancestor] });
+  });
+
+  it("rejects paths, malformed JSON and non-id values", () => {
+    expect(parseRememberedFolder("{oops")).toBeNull();
+    expect(parseRememberedFolder(encode("source"))).toBeNull();
+    expect(
+      parseRememberedFolder(
+        encode({ sourceId: "/Users/me/Pictures", folderId, ancestors: [] }),
+      ),
+    ).toBeNull();
+    expect(
+      parseRememberedFolder(
+        encode({ sourceId, folderId, ancestors: ["/Users/me/Pictures"] }),
+      ),
+    ).toBeNull();
+    expect(
+      parseRememberedFolder(
+        encode({ sourceId, folderId, ancestors: folderId }),
+      ),
+    ).toBeNull();
+  });
+
+  it("rejects duplicate or over-deep chains", () => {
+    expect(
+      parseRememberedFolder(
+        encode({ sourceId, folderId, ancestors: [ancestor, ancestor] }),
+      ),
+    ).toBeNull();
+    const deep = Array.from(
+      { length: MAX_REMEMBERED_DEPTH + 1 },
+      (_unused, index) =>
+        `0193b1a0-7c2e-7a11-9d3f-6a1c2b4d${String(index).padStart(4, "0")}`,
+    );
+    expect(
+      parseRememberedFolder(encode({ sourceId, folderId, ancestors: deep })),
+    ).toBeNull();
+  });
+});
+
+describe("job ordering", () => {
+  it("reports the newest job for a source", () => {
+    const registry = new ScanRegistry();
+    registry.registerStarted(started({ jobId: "job-old" }));
+    registry.registerStarted(started({ jobId: "job-new" }));
+    expect(registry.jobForSource("source-1")?.jobId).toBe("job-new");
+  });
+});

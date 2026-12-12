@@ -325,3 +325,23 @@ pub struct CancelScan {
     pub status: &'static str,
     pub job_id: String,
 }
+
+/// The success payload of `read_preview`: encoded bytes and nothing else. No
+/// path, name, MIME type or dimension may be added here; the renderer already
+/// has the item's metadata from `list_items`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewBytes(pub Vec<u8>);
+
+impl PreviewBytes {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+}

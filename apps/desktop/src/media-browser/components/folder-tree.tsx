@@ -5,6 +5,9 @@ export function FolderTree({
   folders,
   selected,
   onSelect,
+  onExpand,
+  onLoadMore,
+  moreFolders,
   busy = false,
   label = "Folders",
   initialExpandedIds = [],
@@ -12,6 +15,9 @@ export function FolderTree({
   folders: MediaFolder[];
   selected: string;
   onSelect: (id: string) => void;
+  onExpand?: (id: string) => void;
+  onLoadMore?: (id: string) => void;
+  moreFolders?: Record<string, string>;
   busy?: boolean;
   label?: string;
   initialExpandedIds?: string[];
@@ -41,7 +47,11 @@ export function FolderTree({
     setExpanded((old) => {
       const next = new Set(old);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else {
+        next.add(id);
+        // Children of a durable folder are read only when first expanded.
+        onExpand?.(id);
+      }
       return next;
     });
   }
@@ -52,7 +62,10 @@ export function FolderTree({
   ): React.ReactNode {
     if (ancestors.has(folder.id)) return null;
     const children = index.children.get(folder.id) ?? [],
-      open = expanded.has(folder.id);
+      open = expanded.has(folder.id),
+      more = moreFolders?.[folder.id],
+      canExpand =
+        children.length > 0 || (folder.childCount ?? 0) > 0 || Boolean(more);
     const path = new Set(ancestors);
     path.add(folder.id);
     return (
@@ -64,7 +77,7 @@ export function FolderTree({
             minWidth: depth > 4 ? 208 + (depth - 4) * 12 : undefined,
           }}
         >
-          {children.length ? (
+          {canExpand ? (
             <button
               className="folder-branch-toggle"
               disabled={busy}
@@ -97,10 +110,20 @@ export function FolderTree({
             </small>
           </button>
         </div>
-        {children.length > 0 && open && (
+        {open && children.length > 0 && (
           <ul>
             {children.map((child) => renderFolder(child, depth + 1, path))}
           </ul>
+        )}
+        {open && more && (
+          <button
+            className="folder-more"
+            disabled={busy}
+            aria-label={`Load more folders in ${folder.name}`}
+            onClick={() => onLoadMore?.(folder.id)}
+          >
+            Load more
+          </button>
         )}
       </li>
     );

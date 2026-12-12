@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Core defaults for the single main window. This is what event.listen needs; no dialog and no filesystem permission is granted, so the webview cannot open a panel or name a path.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

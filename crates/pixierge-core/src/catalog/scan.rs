@@ -40,6 +40,14 @@ pub const INDEXED_EXTENSIONS: [&str; 22] = [
     "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2", "rwl", "srw", "pef",
 ];
 
+/// The indexed formats the renderer can display from their own bytes. The
+/// remaining 11 indexed extensions are RAW: they are metadata-only until
+/// PX-04 supplies a derivative, so a preview request for one is refused before
+/// any byte is read.
+pub const PREVIEW_EXTENSIONS: [&str; 11] = [
+    "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tif", "tiff", "bmp",
+];
+
 /// Default batch bound; the plan's worked scenario uses 100.
 pub const DEFAULT_BATCH_SIZE: usize = 100;
 /// Largest accepted batch bound.

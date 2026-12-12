@@ -8,6 +8,9 @@ export function FolderSidebar({
   initialExpandedIds,
   selected,
   onSelect,
+  onExpand,
+  onLoadMore,
+  moreFolders,
   onAdd,
   busy,
   collapsed = false,
@@ -18,6 +21,9 @@ export function FolderSidebar({
   initialExpandedIds?: string[];
   selected: string;
   onSelect: (id: string) => void;
+  onExpand?: (id: string) => void;
+  onLoadMore?: (id: string) => void;
+  moreFolders?: Record<string, string>;
   onAdd: () => void;
   busy: boolean;
   collapsed?: boolean;
@@ -59,6 +65,9 @@ export function FolderSidebar({
           folders={folders}
           selected={selected}
           onSelect={onSelect}
+          onExpand={onExpand}
+          onLoadMore={onLoadMore}
+          moreFolders={moreFolders}
           busy={busy}
         />
       ) : (

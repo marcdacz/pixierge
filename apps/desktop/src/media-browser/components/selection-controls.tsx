@@ -52,12 +52,17 @@ export function SelectionActions({
   onAction,
   onInvert,
   onClear,
+  disabled = false,
+  note,
 }: {
   count: number;
   busy: boolean;
   onAction: (action: SessionAction) => void;
   onInvert: () => void;
   onClear: () => void;
+  /** Durable mode disables file actions until PX-06/PX-07 exist. */
+  disabled?: boolean;
+  note?: string;
 }) {
   const more = useRef<HTMLDetailsElement>(null);
   function closeMore() {
@@ -69,7 +74,8 @@ export function SelectionActions({
     <footer className="selection-actions" aria-label="Selection actions">
       <Button
         variant="ghost"
-        disabled={!count || busy}
+        disabled={disabled || !count || busy}
+        title={disabled ? note : undefined}
         onClick={() => onAction("move")}
       >
         <FolderInput />
@@ -77,7 +83,8 @@ export function SelectionActions({
       </Button>
       <Button
         variant="ghost"
-        disabled={!count || busy}
+        disabled={disabled || !count || busy}
+        title={disabled ? note : undefined}
         onClick={() => onAction("copy")}
       >
         <Copy />
@@ -86,7 +93,8 @@ export function SelectionActions({
       <Button
         variant="ghost"
         className="danger-action"
-        disabled={!count || busy}
+        disabled={disabled || !count || busy}
+        title={disabled ? note : undefined}
         onClick={() => onAction("delete")}
       >
         <Trash2 />
@@ -132,6 +140,11 @@ export function SelectionActions({
           </button>
         </div>
       </details>
+      {note && (
+        <p className="selection-note" role="status">
+          {note}
+        </p>
+      )}
     </footer>
   );
 }

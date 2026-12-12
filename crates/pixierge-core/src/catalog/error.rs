@@ -20,6 +20,9 @@ pub const STORE_VERSION_UNSUPPORTED_MESSAGE: &str =
 pub const ACCESS_DENIED_MESSAGE: &str =
     "This folder cannot be accessed. Check permissions and try again.";
 pub const SOURCE_UNAVAILABLE_MESSAGE: &str = "This folder is no longer available. Choose it again.";
+pub const ITEM_NOT_FOUND_MESSAGE: &str = "This image is no longer in the library.";
+pub const PREVIEW_UNSUPPORTED_MESSAGE: &str = "This format has no preview yet.";
+pub const PREVIEW_TOO_LARGE_MESSAGE: &str = "This file is too large to preview.";
 pub const SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION_MESSAGE: &str =
     "A different folder is at this location.";
 
@@ -89,6 +92,13 @@ pub enum CatalogError {
     },
     SourceUnavailable,
     AccessDenied,
+    /// The item row named by a preview request no longer exists.
+    ItemNotFound,
+    /// The item is an indexed format with no preview (RAW). Refused before
+    /// any byte is read.
+    PreviewUnsupported,
+    /// The item is above the preview byte cap. Refused rather than truncated.
+    PreviewTooLarge,
     /// A different directory now occupies a registered path. Nothing was
     /// written; the caller must confirm adoption with the carried token.
     SourceReplacementRequiresConfirmation {
@@ -117,6 +127,9 @@ impl CatalogError {
             Self::StoreVersionUnsupported { .. } => "STORE_VERSION_UNSUPPORTED",
             Self::SourceUnavailable => "SOURCE_UNAVAILABLE",
             Self::AccessDenied => "ACCESS_DENIED",
+            Self::ItemNotFound => "ITEM_NOT_FOUND",
+            Self::PreviewUnsupported => "PREVIEW_UNSUPPORTED",
+            Self::PreviewTooLarge => "PREVIEW_TOO_LARGE",
             Self::SourceReplacementRequiresConfirmation { .. } => {
                 "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION"
             }
@@ -137,6 +150,9 @@ impl CatalogError {
             Self::StoreVersionUnsupported { .. } => STORE_VERSION_UNSUPPORTED_MESSAGE.to_owned(),
             Self::SourceUnavailable => SOURCE_UNAVAILABLE_MESSAGE.to_owned(),
             Self::AccessDenied => ACCESS_DENIED_MESSAGE.to_owned(),
+            Self::ItemNotFound => ITEM_NOT_FOUND_MESSAGE.to_owned(),
+            Self::PreviewUnsupported => PREVIEW_UNSUPPORTED_MESSAGE.to_owned(),
+            Self::PreviewTooLarge => PREVIEW_TOO_LARGE_MESSAGE.to_owned(),
             Self::SourceReplacementRequiresConfirmation { .. } => {
                 SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION_MESSAGE.to_owned()
             }

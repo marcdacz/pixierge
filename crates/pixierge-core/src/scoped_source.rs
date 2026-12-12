@@ -22,6 +22,11 @@ use std::path::{Path, PathBuf};
 /// `MAX_DIR_BATCH * (NAME_MAX + 1)`.
 pub const MAX_DIR_BATCH: usize = 512;
 
+/// Largest file one [`ScopedSource::read_file`] call may request. The preview
+/// contract's 32 MiB cap lives here so the engine's pre-check and the scoped
+/// read cannot drift apart; a larger request is refused rather than truncated.
+pub const MAX_FILE_READ_BYTES: usize = 32 * 1024 * 1024;
+
 const O_RESOLVE_BENEATH: libc::c_int = 0x1000;
 const O_UNIQUE: libc::c_int = 0x2000;
 const O_NOFOLLOW_ANY: libc::c_int = 0x2000_0000;
@@ -88,10 +93,34 @@ impl ScopedSource {
         self.inode
     }
 
+    /// Count the bytes of one regular file without returning them. The caller
+    /// only needs a length, so the buffer is freed as soon as it is read.
     pub fn read_count(&self, components: &[String], max_bytes: usize) -> io::Result<usize> {
+        if max_bytes == 0 || max_bytes > 65_536 {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        self.read_bounded(components, max_bytes)
+            .map(|bytes| bytes.len())
+    }
+
+    /// Read one regular file's bytes. This is the preview read: identical
+    /// guards to [`Self::read_count`], with the size cap and the returned bytes
+    /// as the only deliberate differences. A file above `max_bytes` is refused
+    /// before allocation, never truncated.
+    pub fn read_file(&self, components: &[String], max_bytes: usize) -> io::Result<Vec<u8>> {
+        if max_bytes == 0 || max_bytes > MAX_FILE_READ_BYTES {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        self.read_bounded(components, max_bytes)
+    }
+
+    /// The single bounded read path shared by the count and preview entry
+    /// points: root identity re-checked, component-relative open beneath the
+    /// root, regular-file validation, size cap before allocation, and the
+    /// same metadata re-checked after the read.
+    fn read_bounded(&self, components: &[String], max_bytes: usize) -> io::Result<Vec<u8>> {
         if components.is_empty()
             || max_bytes == 0
-            || max_bytes > 65_536
             || components.iter().any(|part| {
                 part.is_empty()
                     || part == "."
@@ -142,7 +171,7 @@ impl ScopedSource {
         {
             return Err(io::Error::other("file changed during read"));
         }
-        Ok(bytes.len())
+        Ok(bytes)
     }
 
     /// Re-check that the recorded root still exists at its path with the same
@@ -812,6 +841,72 @@ mod tests {
             "the same path with a new inode is not the recorded root"
         );
         std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn read_file_returns_bytes_under_the_preview_cap() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("pixierge-read-file-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("nested").join("image"), b"preview-bytes").unwrap();
+        let source = ScopedSource::open(&root).unwrap();
+
+        let bytes = source
+            .read_file(&["nested".to_owned(), "image".to_owned()], 1024)
+            .unwrap();
+        assert_eq!(bytes, b"preview-bytes");
+        // The count path and the file path agree on the same file.
+        assert_eq!(
+            source
+                .read_count(&["nested".to_owned(), "image".to_owned()], 1024)
+                .unwrap(),
+            bytes.len()
+        );
+
+        // The preview cap is the only widening: a larger budget than the
+        // constant is refused, a file above the requested budget is refused
+        // before allocation, and a bigger file is never truncated to fit.
+        assert!(source
+            .read_file(
+                &["nested".to_owned(), "image".to_owned()],
+                MAX_FILE_READ_BYTES + 1
+            )
+            .is_err());
+        assert!(source
+            .read_file(&["nested".to_owned(), "image".to_owned()], 4)
+            .is_err());
+        assert!(source.read_file(&[], 1024).is_err());
+        assert!(source
+            .read_file(&["..".to_owned(), "image".to_owned()], 1024)
+            .is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_file_refuses_symlinks_hard_links_and_links_left_after_the_read() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("pixierge-read-file-guards-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("safe.jpg"), b"safe").unwrap();
+        std::fs::write(root.join("outside.jpg"), b"outside").unwrap();
+        let source = ScopedSource::open(&root).unwrap();
+        assert_eq!(
+            source.read_file(&["safe.jpg".to_owned()], 16).unwrap(),
+            b"safe"
+        );
+
+        symlink(root.join("outside.jpg"), root.join("link.jpg")).unwrap();
+        std::fs::hard_link(root.join("safe.jpg"), root.join("hard.jpg")).unwrap();
+        assert!(source.read_file(&["link.jpg".to_owned()], 16).is_err());
+        assert!(
+            source.read_file(&["hard.jpg".to_owned()], 16).is_err(),
+            "a hard link is refused exactly as the count read refuses it"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

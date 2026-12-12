@@ -1,4 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
+// Docker Desktop can occupy 5174 on some machines; the default is unchanged.
+const appPort = process.env.PX_APP_PORT ?? "5174";
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -21,8 +23,8 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: "npm run preview -- --port 5174 --bypass-lock",
-      url: "http://127.0.0.1:5174",
+      command: `npm run preview -- --port ${appPort} --bypass-lock`,
+      url: `http://127.0.0.1:${appPort}`,
       reuseExistingServer: false,
     },
   ],

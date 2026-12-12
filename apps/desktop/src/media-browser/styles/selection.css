@@ -233,3 +233,11 @@
     width: 40px;
   }
 }
+
+.selection-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 11px;
+  color: var(--content-subtle);
+  text-align: center;
+}

@@ -132,6 +132,58 @@
   width: 24px;
   flex: 0 0 24px;
 }
+.folder-tree .folder-more {
+  margin: 2px 0 6px 36px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--content-muted);
+  font-size: 12px;
+  border-radius: 4px;
+  text-align: left;
+}
+.folder-tree .folder-more:hover {
+  background: var(--surface-hover);
+  color: var(--content);
+}
+.folder-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 24px 4px;
+}
+.folder-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.folder-tile.folder-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--content);
+}
+.folder-tile.folder-tile:hover {
+  background: var(--surface-hover);
+}
+.folder-tile .folder-tile-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-tile small {
+  color: var(--content-muted);
+  font-size: 11px;
+}
+.state-actions .folder-tiles {
+  justify-content: center;
+}
 .folder-tree .folder-count {
   font-size: 11px;
   font-weight: 400;
