@@ -64,6 +64,7 @@ export function FolderSwitcher({
         ref={trigger}
         disabled={busy}
         aria-label={`Switch folder: ${name}`}
+        title={name}
         aria-expanded={open}
         aria-controls={open ? optionsId : undefined}
         onClick={() => setOpen(!open)}
@@ -71,7 +72,7 @@ export function FolderSwitcher({
         <Folder size={22} />
         <span>
           <strong>
-            {name}
+            <span className="folder-switch-name">{name}</span>
             <ChevronDown size={18} />
           </strong>
           <small>{count.toLocaleString()} items</small>

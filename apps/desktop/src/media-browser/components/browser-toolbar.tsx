@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { GridViewControls } from "@pixierge/ui";
 export function BrowserToolbar({
   name,
-  path,
   count,
   size,
   onSize,
@@ -19,7 +18,6 @@ export function BrowserToolbar({
   onSelect?: () => void;
   disabled?: boolean;
   name: string;
-  path: string;
   count: number;
   size: number;
   onSize: (size: number) => void;
@@ -29,7 +27,6 @@ export function BrowserToolbar({
       <div className="browser-heading">
         {leading}
         <div>
-          <p className="breadcrumb">{path}</p>
           <div className="title-row">
             <h1>{name}</h1>
             <span>

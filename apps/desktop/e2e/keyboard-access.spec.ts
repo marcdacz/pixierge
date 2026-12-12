@@ -25,7 +25,9 @@ test("viewer Undo is inside the modal and keyboard reachable", async ({
   ).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(viewer).toHaveCount(0);
-  await expect(page.getByText("1 image", { exact: true })).toBeVisible();
+  await expect(
+    page.locator(".browser-toolbar .title-row > span"),
+  ).toContainText("1 image");
 });
 test("More actions restore keyboard focus to their trigger", async ({
   page,

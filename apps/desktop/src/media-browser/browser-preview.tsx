@@ -14,6 +14,8 @@ export type MediaBrowserProps = {
   initialPhotosOnly?: boolean;
   initialSearch?: string;
   folderDepth?: 5 | 8;
+  longFolderName?: boolean;
+  manyChildFolders?: boolean;
 };
 // Storybook fixture boundary. Changing fixture controls deliberately starts a fresh session.
 export function MediaBrowser({
@@ -28,14 +30,42 @@ export function MediaBrowser({
   initialPhotosOnly = false,
   initialSearch = "",
   folderDepth = 5,
+  longFolderName = false,
+  manyChildFolders = false,
 }: MediaBrowserProps) {
-  const initialLibrary = useMemo(
-    () =>
+  const initialLibrary = useMemo(() => {
+    const library =
       initialState === "ready"
         ? createLibrary(count, folderDepth)
-        : { folders: [], items: [] },
-    [initialState, count, folderDepth],
-  );
+        : { folders: [], items: [] };
+    const extraFolders = manyChildFolders
+      ? Array.from({ length: 14 }, (_, index) => ({
+          id: `field-collection-${index}`,
+          parentId: "field",
+          name: `Collection ${String(index + 1).padStart(2, "0")}`,
+          path: `Field notes / Collection ${String(index + 1).padStart(2, "0")}`,
+          count: 12 + index,
+        }))
+      : [];
+    if (!longFolderName && !extraFolders.length) return library;
+    return {
+      ...library,
+      folders: [...library.folders, ...extraFolders].map((entry) => {
+        if (longFolderName && entry.id === "field") {
+          const name =
+            "Field notes from the northern ridge at golden hour and after dark with a hand-written index of every campsite and trail";
+          return { ...entry, name, path: name };
+        }
+        if (longFolderName && entry.id === "alpine") {
+          return {
+            ...entry,
+            name: "Alpine ridge expedition originals from the long way home",
+          };
+        }
+        return entry;
+      }),
+    };
+  }, [initialState, count, folderDepth, longFolderName, manyChildFolders]);
   const seed = JSON.stringify([
     initialState,
     count,
@@ -45,6 +75,8 @@ export function MediaBrowser({
     initialSidebarCollapsed,
     initialPhotosOnly,
     initialSearch,
+    longFolderName,
+    manyChildFolders,
   ]);
   const query = initialSearch.trim().toLocaleLowerCase();
   const initialSelection =

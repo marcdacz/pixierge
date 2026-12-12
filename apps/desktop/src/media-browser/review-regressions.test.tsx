@@ -28,7 +28,9 @@ it("clears selection when undo removes the selected copy", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(screen.queryByRole("heading", { name: /selected/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
-  expect(screen.getByText("1 image")).toBeTruthy();
+  expect(
+    document.querySelector(".browser-toolbar .title-row > span")?.textContent,
+  ).toContain("1 image");
 });
 it("safely closes the viewer when undo removes its active copy", async () => {
   await copyOne();

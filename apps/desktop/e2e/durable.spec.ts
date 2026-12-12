@@ -426,7 +426,7 @@ async function installHost(page: Page) {
                     name: "Events",
                     relativePath: "Events",
                     depth: 1,
-                    childFolderCount: 2,
+                    childFolderCount: 16,
                     itemCount: 0,
                     descendantItemCount: 975,
                   },
@@ -453,6 +453,19 @@ async function installHost(page: Page) {
                     itemCount: 0,
                     descendantItemCount: 0,
                   },
+                  ...Array.from({ length: 14 }, (_, index) => {
+                    const name = `Series ${String(index + 1).padStart(2, "0")}`;
+                    return {
+                      id: `folder-series-${index + 1}`,
+                      parentId: "folder-events",
+                      name,
+                      relativePath: `Events/${name}`,
+                      depth: 2,
+                      childFolderCount: 0,
+                      itemCount: 0,
+                      descendantItemCount: 0,
+                    };
+                  }),
                 ];
                 state.items["folder-2024"] = [
                   item("item-2024-1", "folder-2024", "jan.png"),
@@ -968,6 +981,60 @@ test("a first import into an empty library reveals nested folders lazily", async
   await tree.getByRole("button", { name: /^Empty 0/ }).click();
   await expect(page.getByText("No images in this folder")).toBeVisible();
   await checkAccessibility(page);
+});
+
+test("children-only many-folder cards remain bounded and keyboard reachable", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    (window as any).__PX__.state.nextAdd = "growing";
+  });
+  await page.getByRole("button", { name: "Add folder" }).click();
+  await expect(page.getByText(/Import finished\./)).toBeVisible({
+    timeout: 5000,
+  });
+  await page.getByRole("button", { name: "Expand Grow" }).click();
+  await page.getByRole("button", { name: "Expand Events" }).click();
+  const tree = page.getByRole("navigation", { name: "Folders" });
+  await tree.getByRole("button", { name: /^Events 975/ }).click();
+
+  const panel = page.locator(".state-panel");
+  await expect(
+    panel.getByRole("heading", { name: "This folder has subfolders" }),
+  ).toBeVisible();
+  const area = panel.locator(".folder-state-actions");
+  const cards = area.locator(".folder-tile");
+  await expect(cards).toHaveCount(12);
+  await expect(
+    panel.getByText(
+      "Showing the first 12 subfolders. Open the sidebar for the rest.",
+    ),
+  ).toBeVisible();
+  await expect(area).toHaveCSS("overflow-y", "auto");
+
+  await page.setViewportSize({ width: 640, height: 480 });
+  const bounds = await area.evaluate((node) => ({
+    maxHeight: getComputedStyle(node).maxHeight,
+    clientHeight: node.clientHeight,
+    scrollHeight: node.scrollHeight,
+    pageOverflow: document.documentElement.scrollWidth - innerWidth,
+  }));
+  expect(bounds.maxHeight).toBe("120px");
+  expect(bounds.scrollHeight).toBeGreaterThan(bounds.clientHeight);
+  expect(bounds.pageOverflow).toBe(0);
+  await expect(
+    panel.getByText(
+      "Showing the first 12 subfolders. Open the sidebar for the rest.",
+    ),
+  ).toBeVisible();
+
+  await cards.first().focus();
+  for (let index = 0; index < 11; index += 1) {
+    await page.keyboard.press("Tab");
+  }
+  await expect(cards.last()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No images in this folder")).toBeVisible();
 });
 
 test("viewer reads durable bytes and terminates on unsupported or unavailable", async ({

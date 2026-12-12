@@ -27,6 +27,38 @@ it("filters filenames in the current folder and recovers from no results", async
   );
   await screen.findAllByText("72 images");
 });
+it("shows loaded breadcrumbs and card-style direct child folders", () => {
+  render(<MediaBrowser />);
+  const path = screen.getByRole("navigation", { name: "Folder path" });
+  expect(
+    within(path).getByText("Field notes").getAttribute("aria-current"),
+  ).toBe("page");
+  const alpine = screen.getByRole("button", { name: /^Alpine 24 images$/ });
+  expect(alpine.className).toContain("folder-tile");
+  expect(within(alpine).getByText("Alpine")).toBeTruthy();
+  expect(within(alpine).getByText("24 images")).toBeTruthy();
+
+  fireEvent.click(alpine);
+  expect(screen.getByRole("heading", { name: "Alpine" })).toBeTruthy();
+  expect(
+    within(screen.getByRole("navigation", { name: "Folder path" })).getByRole(
+      "button",
+      { name: "Field notes" },
+    ),
+  ).toBeTruthy();
+});
+
+it("caps many child folder cards and shows the overflow copy", () => {
+  render(<MediaBrowser manyChildFolders />);
+  const strip = screen.getByRole("group", {
+    name: "Subfolders in Field notes",
+  });
+  expect(strip.querySelectorAll(".folder-tile")).toHaveLength(12);
+  expect(
+    within(strip).getByText(/Showing the first 12 subfolders/),
+  ).toBeTruthy();
+});
+
 it("opens and closes notifications without changing selection", () => {
   render(<MediaBrowser selectionPreview />);
   const bell = screen.getByRole("button", { name: "Notifications" });

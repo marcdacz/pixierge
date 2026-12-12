@@ -1,11 +1,18 @@
 import { expect, it } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MediaBrowser } from "./browser-preview";
 import { gridWindow } from "./model";
 
 it("collapses and restores folders without losing the current folder", () => {
   const { container } = render(<MediaBrowser />);
-  fireEvent.click(screen.getByRole("button", { name: /Alpine\s*24/ }));
+  const sidebar = container.querySelector(".sidebar") as HTMLElement;
+  fireEvent.click(within(sidebar).getByRole("button", { name: /Alpine\s*24/ }));
   fireEvent.click(screen.getByRole("button", { name: "Collapse folders" }));
   expect((container.querySelector(".sidebar") as HTMLElement).hidden).toBe(
     true,
@@ -16,7 +23,7 @@ it("collapses and restores folders without losing the current folder", () => {
     false,
   );
   expect(
-    screen
+    within(container.querySelector(".sidebar") as HTMLElement)
       .getByRole("button", { name: /Alpine\s*24/ })
       .getAttribute("aria-current"),
   ).toBe("page");
