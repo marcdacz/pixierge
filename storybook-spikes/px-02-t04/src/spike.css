@@ -48,6 +48,20 @@
 .catalog-banner-action {
   flex-shrink: 0;
 }
+.catalog-banner-action[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+/* Metadata tiles carry a short state label plus the format. */
+.thumbnail-error[data-preview-state] {
+  text-align: center;
+  padding: 8px;
+}
+.preview-extension {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--content-subtle);
+}
 .folder-dialog .catalog-dialog-error {
   display: flex;
   flex-direction: column;

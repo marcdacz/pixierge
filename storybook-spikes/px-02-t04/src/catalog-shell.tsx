@@ -20,14 +20,12 @@ import { useTheme } from "@baseline-theme";
 import { FolderSidebar } from "@baseline/components/folder-sidebar";
 import { FolderSwitcher } from "@baseline/components/folder-switcher";
 import { BrowserToolbar } from "@baseline/components/browser-toolbar";
-import { ImageGrid } from "@baseline/components/image-grid";
 import { SelectionHeader } from "@baseline/components/selection-controls";
-import type { MediaItem } from "@baseline/model";
 import { useMediaSelection } from "@baseline/use-media-selection";
 import { PersistentSelectionActions } from "./persistent-selection-actions";
+import { PrototypeGrid } from "./prototype-grid";
 import {
   createMockCatalog,
-  previewFor,
   type CatalogBanner,
   type MockScenario,
 } from "./mock-catalog";
@@ -40,18 +38,26 @@ export type CatalogShellProps = {
   scenario?: MockScenario;
   latencyMs?: number;
   retryingMs?: number;
+  scanTickMs?: number;
+  cancelLatencyMs?: number;
   lastViewedSourceId?: string | null;
   initialSelection?: boolean;
   theme?: "dark" | "light";
   autoOpen?: "add" | "overlap" | null;
   failFirstRetry?: boolean;
+  /** Press Cancel import shortly after the story mounts. */
+  autoCancelMs?: number | null;
 };
 
 function CatalogBannerRow({
   banner,
+  actionRef,
+  actionLoading,
   onAction,
 }: {
   banner: CatalogBanner;
+  actionRef?: React.Ref<HTMLButtonElement>;
+  actionLoading: boolean;
   onAction: (action: string) => void;
 }) {
   return (
@@ -59,7 +65,11 @@ function CatalogBannerRow({
       {banner.tone === "warning" ? (
         <AlertCircle size={18} aria-hidden="true" className="catalog-banner-icon" />
       ) : (
-        <RefreshCw size={16} aria-hidden="true" className="catalog-banner-icon catalog-banner-spin" />
+        <RefreshCw
+          size={16}
+          aria-hidden="true"
+          className={`catalog-banner-icon${banner.pending ? " catalog-banner-spin" : ""}`}
+        />
       )}
       <div className="catalog-banner-text">
         <p className="catalog-banner-title">{banner.title}</p>
@@ -67,11 +77,29 @@ function CatalogBannerRow({
       </div>
       {banner.action && (
         <Button
+          ref={actionRef}
           size="small"
           className="catalog-banner-action"
+          loading={actionLoading}
           onClick={() => onAction(banner.action as string)}
         >
           {banner.action}
+        </Button>
+      )}
+      {banner.cancel && (
+        <Button
+          size="small"
+          variant="ghost"
+          className="catalog-banner-action"
+          // aria-disabled keeps focus on the control while a stop is pending.
+          aria-disabled={banner.cancel.disabled || undefined}
+          onClick={() => {
+            const cancel = banner.cancel;
+            if (!cancel || cancel.disabled) return;
+            onAction(cancel.label);
+          }}
+        >
+          {banner.cancel.label}
         </Button>
       )}
     </div>
@@ -82,14 +110,23 @@ export function CatalogShell({
   scenario = "twoLibraries",
   latencyMs = 320,
   retryingMs = 900,
+  scanTickMs = 2500,
+  cancelLatencyMs = 900,
   lastViewedSourceId = null,
   initialSelection = false,
   theme: initialTheme = "dark",
   autoOpen = null,
   failFirstRetry = false,
+  autoCancelMs = null,
 }: CatalogShellProps) {
   const [adapter] = useState(() =>
-    createMockCatalog(scenario, { latencyMs, retryingMs, failFirstRetry }),
+    createMockCatalog(scenario, {
+      latencyMs,
+      retryingMs,
+      scanTickMs,
+      cancelLatencyMs,
+      failFirstRetry,
+    }),
   );
   const session = useCatalogSession({ adapter, lastViewedSourceId });
   const { theme, toggleTheme } = useTheme(initialTheme);
@@ -97,29 +134,25 @@ export function CatalogShell({
   const addTitleId = useId();
   const browserRoot = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const bannerAction = useRef<HTMLButtonElement>(null);
+  const wasCancelling = useRef(false);
+  const cancelRef = useRef(session.cancelScan);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [size, setSize] = useState(192);
   const [photosOnly, setPhotosOnly] = useState(false);
   const [query, setQuery] = useState("");
 
   const selection = useMediaSelection(session.items.length);
-  const allMedia: MediaItem[] = useMemo(
-    () =>
-      session.items.map((item, index) => ({
-        id: item.id,
-        name: item.name,
-        folderId: item.folderId,
-        thumbnail: previewFor(item, index, session.previewsAvailable),
-        full: previewFor(item, index, session.previewsAvailable, true),
-        width: 2400,
-        height: 1600,
-      })),
-    [session.items, session.previewsAvailable],
-  );
   const trimmedQuery = query.trim().toLocaleLowerCase();
-  const mediaItems = trimmedQuery
-    ? allMedia.filter((item) => item.name.toLocaleLowerCase().includes(trimmedQuery))
-    : allMedia;
+  const mediaItems = useMemo(
+    () =>
+      trimmedQuery
+        ? session.items.filter((item) =>
+            item.name.toLocaleLowerCase().includes(trimmedQuery),
+          )
+        : session.items,
+    [session.items, trimmedQuery],
+  );
 
   useEffect(() => {
     if (!initialSelection || selection.mode || mediaItems.length === 0) return;
@@ -149,6 +182,31 @@ export function CatalogShell({
     // Runs once per story mount.
   }, []);
 
+  cancelRef.current = session.cancelScan;
+
+  useEffect(() => {
+    if (autoCancelMs === null || session.dialogOpen) return;
+    const timer = setTimeout(() => void cancelRef.current(), autoCancelMs);
+    return () => clearTimeout(timer);
+    // Runs once per story mount.
+  }, []);
+
+  // The cancel control disables on submit; when the terminal message lands,
+  // the row's next action takes focus instead of dropping it to the document.
+  useEffect(() => {
+    const cancelledNow =
+      wasCancelling.current &&
+      !session.cancelling &&
+      session.activeRoot?.scanState === "cancelled";
+    wasCancelling.current = session.cancelling;
+    if (!cancelledNow) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        bannerAction.current?.focus();
+      }
+    });
+  }, [session.cancelling, session.activeRoot?.scanState]);
+
   function focusGrid() {
     requestAnimationFrame(() =>
       browserRoot.current?.querySelector<HTMLElement>(".grid-scroll")?.focus(),
@@ -162,6 +220,7 @@ export function CatalogShell({
 
   function handleBannerAction(action: string) {
     if (action === "Retry import" || action === "Try again") void retryImport();
+    else if (action === "Cancel import") void session.cancelScan();
     else session.openAddDialog();
   }
 
@@ -316,6 +375,10 @@ export function CatalogShell({
               <CatalogBannerRow
                 key={banner.title}
                 banner={banner}
+                actionRef={
+                  banner.action === "Retry import" ? bannerAction : undefined
+                }
+                actionLoading={session.retrying}
                 onAction={handleBannerAction}
               />
             ))}
@@ -356,17 +419,17 @@ export function CatalogShell({
                 </span>
               </div>
             ) : mediaItems.length > 0 ? (
-              <ImageGrid
+              <PrototypeGrid
                 key={`${session.selectedFolderId}:${trimmedQuery}`}
                 items={mediaItems}
                 size={size}
                 photosOnly={photosOnly}
-                onOpen={() => undefined}
-                restoreId={null}
+                sourceAvailable={session.sourceAvailable}
                 selecting={selection.mode}
                 isSelected={selection.isSelected}
                 onToggle={selection.toggle}
                 onBegin={selection.begin}
+                onOpen={() => undefined}
               />
             ) : (
               <div className="state-panel" data-testid="catalog-state">

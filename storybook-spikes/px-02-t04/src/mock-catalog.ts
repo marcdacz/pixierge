@@ -3,9 +3,11 @@
  *
  * The shapes below mirror the approved PX-02-S01 command payloads
  * (`catalog_status`, `list_folders`, `list_items`, `ensure_source` error
- * envelope). There is no Tauri IPC, no SQLite and no filesystem access: this
- * adapter is a fixture-only stand-in, and preview URLs stand in for the PX-04
- * preview pipeline. Nothing here is production code.
+ * envelope) plus the PX-02-T04 production contract additions under review
+ * (`add_library` shape, `cancel_scan` result, the per-job scan envelope and
+ * the preview limits). There is
+ * no Tauri IPC, no SQLite and no filesystem access: this adapter is a
+ * fixture-only stand-in. Nothing here is production code.
  */
 
 export type Availability = "available" | "missing" | "denied" | "unknown";
@@ -24,15 +26,36 @@ export type CatalogScan = {
   finishedAt: string | null;
 };
 
-/**
- * Live scan progress from the scan event stream. This is deliberately not part
- * of `catalog_status`/`source_state`: those payloads expose the run's state and
- * finish time only, with no counters and no total.
- */
+/** Live counters carried by a `scan:event` frame, scoped to one job. */
 export type ScanProgress = {
+  jobId: string;
   sourceId: string;
+  runId: string;
+  seq: number;
   itemsAdded: number;
   itemsSeen: number;
+};
+
+/** Terminal message of one job, delivered once on `scan:finished`. */
+export type ScanTerminal = {
+  jobId: string;
+  sourceId: string;
+  runId: string;
+  seq: number;
+  state: "completed" | "cancelled" | "failed";
+  reason?: "cancelled" | "superseded";
+  errorCode?: string;
+  itemsAdded: number;
+  itemsSeen: number;
+};
+
+export type ScanFrame =
+  | ({ kind: "progress" } & ScanProgress)
+  | ({ kind: "terminal" } & ScanTerminal);
+
+export type CancelResult = {
+  status: "cancelling" | "notRunning";
+  jobId: string;
 };
 
 export type CatalogRoot = {
@@ -110,8 +133,12 @@ export type CatalogAdapter = {
   folders: (sourceId: string) => Promise<CatalogFolder[]>;
   items: (folderId: string) => Promise<CatalogItem[]>;
   addFolder: (rootPath: string) => Promise<AddSourceResult | CatalogError>;
-  scanProgress: (sourceId: string) => ScanProgress | null;
-  retryScan: (sourceId: string) => Promise<ScanSummary>;
+  /** Explicit retry: starts a new job and returns its started frame. */
+  startScan: (sourceId: string) => Promise<{ jobId: string; sourceId: string }>;
+  /** Addressed by `jobId` only, like the approved `cancel_scan`. */
+  cancelScan: (jobId: string) => Promise<CancelResult>;
+  /** One listener for the whole session, installed before any command. */
+  subscribeScan: (listener: (frame: ScanFrame) => void) => () => void;
   rebuild: () => Promise<CatalogStatus>;
 };
 
@@ -120,6 +147,9 @@ export type CatalogBanner = {
   title: string;
   detail: string;
   action: string | null;
+  /** Spinner while work is genuinely in flight; static otherwise. */
+  pending?: boolean;
+  cancel?: { label: string; disabled: boolean } | null;
 };
 
 type MockSource = {
@@ -127,6 +157,10 @@ type MockSource = {
   foldPath: string;
   folders: CatalogFolder[];
   items: Record<string, CatalogItem[]>;
+  /** Total a scan of this source would import; fixtures only scan Bulk. */
+  scanTotal?: number;
+  /** Rebuilds the root folder's committed rows with stable ids. */
+  nextItems?: (count: number) => CatalogItem[];
 };
 
 const PICTURES_FOLD = "/users/marcdacz/pictures";
@@ -148,21 +182,6 @@ function makeItem(
     byteSize,
     modifiedAt: "2026-12-10T22:41:07Z",
   };
-}
-
-/**
- * Preview URLs are a PX-04 concern. These paths point at the existing
- * Storybook photo fixture; `missing.jpg` does not exist, which is how the
- * shipped grid already renders "Preview unavailable".
- */
-export function previewFor(
-  item: CatalogItem,
-  index: number,
-  previewsAvailable: boolean,
-  full = false,
-): string {
-  if (!previewsAvailable || item.name === "broken.jpg") return "/photos/missing.jpg";
-  return `/photos/${index % 12}-${full ? "full" : "thumb"}.jpg`;
 }
 
 export function pickStartupRoot(
@@ -202,14 +221,17 @@ export function availabilityBanner(root: CatalogRoot | null): CatalogBanner | nu
 }
 
 /**
- * Scan banners only use data the read contract actually returns. The interrupted
- * copy is deliberately limited to "Import was interrupted." because `lastScan`
- * carries no counters; the persisted direct `itemCount` may be shown without a
- * total. Counters while scanning come from live scan events only.
+ * Scan banners only use data the read contract actually returns. The
+ * interrupted copy is deliberately limited to "Import was interrupted."
+ * because `lastScan` carries no counters; the persisted direct `itemCount`
+ * may be shown without a total. Cancelling keeps the counters it has, and a
+ * cancelled run reports committed work only. Counters while scanning come
+ * from live scan events, never from `catalog_status`.
  */
 export function scanBanner(
   root: CatalogRoot | null,
   progress: ScanProgress | null = null,
+  cancelling = false,
 ): CatalogBanner | null {
   if (!root?.lastScan) return null;
   if (root.scanState === "interrupted") {
@@ -223,8 +245,26 @@ export function scanBanner(
       action: "Retry import",
     };
   }
+  if (root.scanState === "cancelled") {
+    return {
+      tone: "warning",
+      title: "Import cancelled.",
+      detail: `${root.itemCount.toLocaleString()} images indexed.`,
+      action: "Retry import",
+    };
+  }
   if (root.scanState === "running") {
     const live = progress?.sourceId === root.sourceId ? progress : null;
+    if (cancelling && live) {
+      return {
+        tone: "info",
+        title: "Cancelling…",
+        detail: `${live.itemsAdded} images indexed.`,
+        action: null,
+        pending: true,
+        cancel: { label: "Cancel import", disabled: true },
+      };
+    }
     return {
       tone: "info",
       title: live
@@ -232,6 +272,10 @@ export function scanBanner(
         : "Importing images…",
       detail: "You can keep browsing.",
       action: null,
+      pending: true,
+      // Cancel addresses a job id; without a live job frame there is nothing
+      // to address, so the control is absent rather than fake.
+      cancel: live ? { label: "Cancel import", disabled: false } : null,
     };
   }
   return null;
@@ -241,11 +285,13 @@ function picturesSource(availability: Availability): MockSource {
   const rootFolder = "fld-pictures-root";
   const items: Record<string, CatalogItem[]> = {
     [rootFolder]: [
-      makeItem(rootFolder, "one.jpg", "jpg", 20480),
-      makeItem(rootFolder, "broken.jpg", "jpg", 17),
-      makeItem(rootFolder, "capture.dng", "dng", 40000),
-      makeItem(rootFolder, "photo.heic", "heic", 18000),
-      makeItem(rootFolder, "scan.tiff", "tiff", 22000),
+      // Fixture coverage for the preview states under review.
+      makeItem(rootFolder, "one.jpg", "jpg", 2_748_512),
+      makeItem(rootFolder, "photo.heic", "heic", 3_145_728),
+      makeItem(rootFolder, "scan.tiff", "tiff", 8_388_608),
+      makeItem(rootFolder, "capture.dng", "dng", 25_165_824),
+      makeItem(rootFolder, "huge.png", "png", 41_943_040),
+      makeItem(rootFolder, "broken.jpg", "jpg", 1_024),
     ],
     "fld-pictures-sub": [
       makeItem("fld-pictures-sub", "two.png", "png", 8192),
@@ -279,8 +325,8 @@ function picturesSource(availability: Availability): MockSource {
         relativePath: "",
         depth: 0,
         childFolderCount: 3,
-        itemCount: 5,
-        descendantItemCount: 8,
+        itemCount: 6,
+        descendantItemCount: 9,
       },
       {
         id: "fld-pictures-cafe",
@@ -358,7 +404,23 @@ function booksSource(availability: Availability = "available"): MockSource {
   };
 }
 
-function bulkSource(state: "running" | "interrupted", indexed: number): MockSource {
+/** Stable ids, so committing more batches never renumbers retained rows. */
+function bulkItems(count: number): CatalogItem[] {
+  const folderId = "fld-bulk-root";
+  return Array.from({ length: count }, (_, index) => ({
+    id: `itm-bulk-${String(index + 1).padStart(3, "0")}`,
+    folderId,
+    name: `img-${String(index + 1).padStart(4, "0")}.png`,
+    extension: "png",
+    byteSize: 12000 + index,
+    modifiedAt: "2026-12-10T22:41:07Z",
+  }));
+}
+
+function bulkSource(
+  state: "running" | "interrupted" | "cancelled",
+  indexed: number,
+): MockSource {
   const rootFolder = "fld-bulk-root";
   return {
     foldPath: "/users/marcdacz/bulk",
@@ -374,7 +436,8 @@ function bulkSource(state: "running" | "interrupted", indexed: number): MockSour
       lastScan: {
         id: "scan-3",
         state,
-        finishedAt: null,
+        finishedAt:
+          state === "running" ? null : "2026-12-12T02:14:11Z",
       },
     },
     folders: [
@@ -389,29 +452,10 @@ function bulkSource(state: "running" | "interrupted", indexed: number): MockSour
         descendantItemCount: indexed,
       },
     ],
-    items: {
-      [rootFolder]: Array.from({ length: indexed }, (_, index) =>
-        makeItem(
-          rootFolder,
-          `img-${String(index + 1).padStart(4, "0")}.png`,
-          "png",
-          12000 + index,
-        ),
-      ),
-    },
+    items: { [rootFolder]: bulkItems(indexed) },
+    scanTotal: 250,
+    nextItems: bulkItems,
   };
-}
-
-function bulkItems(count: number): CatalogItem[] {
-  const folderId = "fld-bulk-root";
-  return Array.from({ length: count }, (_, index) => ({
-    id: `itm-bulk-${String(index + 1).padStart(3, "0")}`,
-    folderId,
-    name: `img-${String(index + 1).padStart(4, "0")}.png`,
-    extension: "png",
-    byteSize: 12000 + index,
-    modifiedAt: "2026-12-10T22:41:07Z",
-  }));
 }
 
 function tripsSource(): MockSource {
@@ -463,26 +507,50 @@ export type MockScenario =
   | "missing"
   | "interrupted"
   | "runningScan"
+  | "cancelled"
   | "recovery"
   | "empty";
 
 export type MockOptions = {
   latencyMs?: number;
   retryingMs?: number;
+  scanTickMs?: number;
+  cancelLatencyMs?: number;
   failFirstRetry?: boolean;
 };
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+type MockJob = {
+  jobId: string;
+  sourceId: string;
+  runId: string;
+  seq: number;
+  itemsSeen: number;
+  itemsAdded: number;
+  total: number;
+  state: "running" | "cancelling";
+  timer: ReturnType<typeof setInterval> | null;
+  stopTimer: ReturnType<typeof setTimeout> | null;
+};
+
 export function createMockCatalog(
   scenario: MockScenario = "twoLibraries",
-  { latencyMs = 320, retryingMs = 900, failFirstRetry = false }: MockOptions = {},
+  {
+    latencyMs = 320,
+    retryingMs = 900,
+    scanTickMs = 2500,
+    cancelLatencyMs = 900,
+    failFirstRetry = false,
+  }: MockOptions = {},
 ): CatalogAdapter {
   let sources: MockSource[] = [];
   let retryFailed = false;
   let store: CatalogStatus["store"] = { state: "ready", schemaVersion: 1 };
   let storeStatus: CatalogStatus["status"] = "ok";
-  let liveProgress: ScanProgress | null = null;
+  const listeners = new Set<(frame: ScanFrame) => void>();
+  let job: MockJob | null = null;
+  let jobSeq = 0;
 
   switch (scenario) {
     case "twoLibraries":
@@ -500,9 +568,11 @@ export function createMockCatalog(
     case "interrupted":
       sources = [bulkSource("interrupted", 100)];
       break;
+    case "cancelled":
+      sources = [bulkSource("cancelled", 100)];
+      break;
     case "runningScan":
       sources = [bulkSource("running", 60)];
-      liveProgress = { sourceId: "src-bulk", itemsAdded: 60, itemsSeen: 250 };
       break;
     case "recovery":
       storeStatus = "recoveryRequired";
@@ -529,6 +599,105 @@ export function createMockCatalog(
     roots: sources.map((source) => source.root),
   });
 
+  const sourceFor = (sourceId: string) =>
+    sources.find((source) => source.root.sourceId === sourceId) ?? null;
+
+  function emit(frame: ScanFrame) {
+    for (const listener of listeners) listener(frame);
+  }
+
+  function publish(active: MockJob, source: MockSource) {
+    active.seq += 1;
+    source.root.itemCount = active.itemsAdded;
+    source.root.scanState = "running";
+    if (source.root.lastScan) {
+      source.root.lastScan.state = "running";
+      source.root.lastScan.finishedAt = null;
+    }
+    const folder = source.folders[0];
+    if (folder) {
+      folder.itemCount = active.itemsAdded;
+      folder.descendantItemCount = active.itemsAdded;
+    }
+    if (folder && source.nextItems) {
+      source.items[folder.id] = source.nextItems(active.itemsAdded);
+    }
+    emit({
+      kind: "progress",
+      jobId: active.jobId,
+      sourceId: active.sourceId,
+      runId: active.runId,
+      seq: active.seq,
+      itemsAdded: active.itemsAdded,
+      itemsSeen: active.itemsSeen,
+    });
+  }
+
+  function finalize(
+    active: MockJob,
+    source: MockSource,
+    state: "completed" | "cancelled",
+  ) {
+    if (active.timer) clearInterval(active.timer);
+    if (active.stopTimer) clearTimeout(active.stopTimer);
+    active.timer = null;
+    active.stopTimer = null;
+    source.root.itemCount = active.itemsAdded;
+    source.root.scanState = state;
+    source.root.revision += 1;
+    source.root.lastScan = {
+      id: source.root.lastScan?.id ?? `scan-${active.runId}`,
+      state,
+      finishedAt: "2026-12-12T02:14:11Z",
+    };
+    active.seq += 1;
+    emit({
+      kind: "terminal",
+      jobId: active.jobId,
+      sourceId: active.sourceId,
+      runId: active.runId,
+      seq: active.seq,
+      state,
+      ...(state === "cancelled"
+        ? { reason: "cancelled" as const, errorCode: "SCAN_CANCELLED" }
+        : {}),
+      itemsAdded: active.itemsAdded,
+      itemsSeen: active.itemsSeen,
+    });
+    if (job === active) job = null;
+  }
+
+  function tick(active: MockJob, source: MockSource) {
+    // A stop that lands before this batch wins: nothing is committed after it.
+    if (active.state !== "running") return;
+    active.itemsSeen = Math.min(active.total, active.itemsSeen + 60);
+    active.itemsAdded = Math.min(active.itemsSeen, active.itemsAdded + 50);
+    publish(active, source);
+    if (active.itemsAdded >= active.total) finalize(active, source, "completed");
+  }
+
+  function beginJob(source: MockSource): MockJob {
+    jobSeq += 1;
+    const active: MockJob = {
+      jobId: `job-${jobSeq}`,
+      sourceId: source.root.sourceId,
+      runId: `run-${jobSeq}`,
+      seq: 1,
+      itemsSeen: source.root.itemCount + 60,
+      itemsAdded: source.root.itemCount,
+      total: source.scanTotal ?? 250,
+      state: "running",
+      timer: null,
+      stopTimer: null,
+    };
+    active.timer = setInterval(() => tick(active, source), scanTickMs);
+    job = active;
+    return active;
+  }
+
+  // A running fixture models a job that started before this session attached.
+  if (scenario === "runningScan" && sources[0]) beginJob(sources[0]);
+
   return {
     async status() {
       await wait(latencyMs);
@@ -536,11 +705,7 @@ export function createMockCatalog(
     },
     async folders(sourceId) {
       await wait(latencyMs / 2);
-      return sources.find((source) => source.root.sourceId === sourceId)?.folders ?? [];
-    },
-    scanProgress(sourceId) {
-      if (!liveProgress || liveProgress.sourceId !== sourceId) return null;
-      return { ...liveProgress };
+      return sourceFor(sourceId)?.folders ?? [];
     },
     async items(folderId) {
       await wait(latencyMs / 2);
@@ -582,32 +747,42 @@ export function createMockCatalog(
       }
       return { created: true, sourceId: trips.root.sourceId };
     },
-    async retryScan(sourceId) {
-      const source = sources.find((entry) => entry.root.sourceId === sourceId);
-      if (!source) return { itemsSeen: 0, itemsAdded: 0 };
+    async startScan(sourceId) {
+      const source = sourceFor(sourceId);
+      if (!source) throw new Error("This library entry no longer exists.");
       await wait(retryingMs);
       if (failFirstRetry && !retryFailed) {
         retryFailed = true;
-        // Explicit retry only: the failed attempt leaves the run interrupted and
-        // the committed rows untouched.
+        // Explicit retry only: the failed attempt leaves the run interrupted
+        // and the committed rows untouched.
         throw new Error("The import couldn't start. Try again.");
       }
-      source.root.scanState = "running";
-      if (source.root.lastScan) source.root.lastScan.state = "running";
-      const seen = 250;
-      source.root.scanState = "completed";
-      source.root.itemCount = seen;
-      source.root.revision += 1;
-      source.root.lastScan = {
-        id: "scan-5",
-        state: "completed",
-        finishedAt: "2026-12-12T09:00:00Z",
+      if (job && job.sourceId === sourceId) {
+        return { jobId: job.jobId, sourceId };
+      }
+      const active = beginJob(source);
+      return { jobId: active.jobId, sourceId };
+    },
+    async cancelScan(jobId) {
+      await wait(latencyMs / 4);
+      if (!job || job.jobId !== jobId || job.state !== "running") {
+        return { status: "notRunning", jobId };
+      }
+      const active = job;
+      const source = sourceFor(active.sourceId);
+      active.state = "cancelling";
+      if (active.timer) clearInterval(active.timer);
+      active.timer = null;
+      active.stopTimer = setTimeout(() => {
+        if (source) finalize(active, source, "cancelled");
+      }, cancelLatencyMs);
+      return { status: "cancelling", jobId };
+    },
+    subscribeScan(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
       };
-      const folder = source.folders[0];
-      if (folder) folder.itemCount = seen;
-      if (folder) folder.descendantItemCount = seen;
-      for (const key of Object.keys(source.items)) source.items[key] = bulkItems(seen);
-      return { itemsSeen: seen, itemsAdded: seen };
     },
     async rebuild() {
       await wait(latencyMs);

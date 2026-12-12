@@ -14,6 +14,8 @@ export default {
   staticDirs: [
     path.join(repo, "apps/desktop/public"),
     path.join(repo, "apps/desktop/storybook-public"),
+    // Prototype-only synthetic preview fixtures (no user photos).
+    path.join(prototypeDir, "public"),
   ],
   addons: ["@storybook/addon-a11y"],
   framework: { name: "@storybook/react-vite", options: {} },

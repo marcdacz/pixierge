@@ -11,7 +11,9 @@ import {
   type CatalogItem,
   type CatalogRoot,
   type CatalogStatus,
+  type ScanFrame,
   type ScanProgress,
+  type ScanTerminal,
 } from "./mock-catalog";
 import { retryFailureBanner, retryResultApplies } from "./session-rules";
 
@@ -41,7 +43,8 @@ const NEXT_PATH = "/Users/marcdacz/Trips";
 /**
  * Session logic for the prototype only. It replays the approved startup
  * order (last viewed library, otherwise the first registered library,
- * otherwise Add folder) against the fixture adapter.
+ * otherwise Add folder), installs one scan listener, and scopes every
+ * progress, terminal and cancel outcome to the job that produced it.
  */
 export function useCatalogSession({
   adapter,
@@ -62,10 +65,16 @@ export function useCatalogSession({
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<CatalogError | null>(null);
   const [notice, setNotice] = useState("");
-  const [liveProgress, setLiveProgress] = useState<ScanProgress | null>(null);
+  const [live, setLive] = useState<Record<string, ScanProgress>>({});
+  const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
   const [lastViewed, setLastViewed] = useState<string | null>(lastViewedSourceId);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const folderRequest = useRef(0);
+  const folderSourceRef = useRef<Record<string, string>>({});
+  const selectedFolderRef = useRef<string | null>(null);
+
+  folderSourceRef.current = data.folderSource;
+  selectedFolderRef.current = data.selectedFolderId;
 
   const notify = useCallback((message: string) => {
     setNotice(message);
@@ -79,6 +88,61 @@ export function useCatalogSession({
     },
     [],
   );
+
+  const applyTerminal = useCallback(
+    async (frame: ScanTerminal) => {
+      setLive((previous) => {
+        if (!previous[frame.sourceId]) return previous;
+        const next = { ...previous };
+        delete next[frame.sourceId];
+        return next;
+      });
+      setCancellingJobId((previous) =>
+        previous === frame.jobId ? null : previous,
+      );
+      const status = await adapter.status();
+      const originFolderId = selectedFolderRef.current;
+      const items =
+        originFolderId && folderSourceRef.current[originFolderId] === frame.sourceId
+          ? await adapter.items(originFolderId)
+          : null;
+      setData((previous) => ({
+        ...previous,
+        status,
+        roots: status.roots,
+        // Retained rows: a committed count never shrinks, and a late terminal
+        // message for a library the user left must not replace the grid.
+        items:
+          items && retryResultApplies(originFolderId, previous.selectedFolderId)
+            ? items
+            : previous.items,
+      }));
+      if (frame.state === "completed") {
+        notify(
+          `Import finished. ${frame.itemsAdded.toLocaleString()} images indexed.`,
+        );
+      }
+    },
+    [adapter, notify],
+  );
+
+  // One listener for the whole session, installed before any command runs.
+  // An envelope for a job this session never accepted is ignored.
+  useEffect(() => {
+    const unsubscribe = adapter.subscribeScan((frame: ScanFrame) => {
+      if (frame.kind === "progress") {
+        setLive((previous) => {
+          const current = previous[frame.sourceId];
+          if (current && current.jobId !== frame.jobId) return previous;
+          if (current && frame.seq <= current.seq) return previous;
+          return { ...previous, [frame.sourceId]: frame };
+        });
+        return;
+      }
+      void applyTerminal(frame);
+    });
+    return unsubscribe;
+  }, [adapter, applyTerminal]);
 
   const readTree = useCallback(
     async (roots: CatalogRoot[]) => {
@@ -95,10 +159,10 @@ export function useCatalogSession({
   );
 
   useEffect(() => {
-    let live = true;
+    let alive = true;
     void (async () => {
       const status = await adapter.status();
-      if (!live) return;
+      if (!alive) return;
       if (status.status === "recoveryRequired") {
         setData({ ...emptyData, status, roots: status.roots });
         setPhase("recovery");
@@ -121,7 +185,6 @@ export function useCatalogSession({
       }
       const items = await adapter.items(start.rootFolderId);
       if (!live) return;
-      setLiveProgress(adapter.scanProgress(start.sourceId));
       setData({
         status,
         roots: status.roots,
@@ -134,7 +197,7 @@ export function useCatalogSession({
       setPhase("ready");
     })();
     return () => {
-      live = false;
+      alive = false;
     };
   }, [adapter, readTree, lastViewedSourceId]);
 
@@ -150,15 +213,9 @@ export function useCatalogSession({
       const sourceId = data.folderSource[folderId];
       if (sourceId) setLastViewed(sourceId);
       if (retryError && retryError.sourceId !== sourceId) setRetryError(null);
-      const root = data.roots.find((entry) => entry.sourceId === sourceId);
-      setLiveProgress(
-        root?.scanState === "running" && sourceId
-          ? adapter.scanProgress(sourceId)
-          : null,
-      );
       setBusy(false);
     },
-    [adapter, data.folderSource],
+    [adapter, data.folderSource, retryError],
   );
 
   const openAddDialog = useCallback(() => {
@@ -221,53 +278,30 @@ export function useCatalogSession({
     [data.roots, selectFolder],
   );
 
+  /** Explicit retry only: a new job, never an automatic one. */
   const retryScan = useCallback(async () => {
     const originFolderId = data.selectedFolderId;
-    const selectedSource = originFolderId
-      ? data.folderSource[originFolderId]
-      : null;
-    const root = data.roots.find((entry) => entry.sourceId === selectedSource);
+    const sourceId = originFolderId ? data.folderSource[originFolderId] : null;
+    const root = data.roots.find((entry) => entry.sourceId === sourceId);
     if (!root || retrying) return;
     setRetrying(true);
     setRetryError(null);
-    setLiveProgress(null);
-    setData((previous) => ({
-      ...previous,
-      roots: previous.roots.map((entry) =>
-        entry.sourceId === root.sourceId
-          ? {
-              ...entry,
-              scanState: "running",
-              lastScan: entry.lastScan
-                ? { ...entry.lastScan, state: "running" }
-                : null,
-            }
-          : entry,
-      ),
-    }));
     try {
-      const summary = await adapter.retryScan(root.sourceId);
-      const status = await adapter.status();
-      const items = originFolderId ? await adapter.items(originFolderId) : [];
+      const started = await adapter.startScan(root.sourceId);
       setData((previous) => ({
         ...previous,
-        status,
-        roots: status.roots,
-        folders: previous.folders.map((folder) =>
-          folder.id === originFolderId
+        roots: previous.roots.map((entry) =>
+          entry.sourceId === started.sourceId
             ? {
-                ...folder,
-                itemCount: summary.itemsAdded,
-                descendantItemCount: summary.itemsAdded,
+                ...entry,
+                scanState: "running",
+                lastScan: entry.lastScan
+                  ? { ...entry.lastScan, state: "running", finishedAt: null }
+                  : null,
               }
-            : folder,
+            : entry,
         ),
-        // A late completion must not replace a library the user switched to.
-        items: retryResultApplies(originFolderId, previous.selectedFolderId)
-          ? items
-          : previous.items,
       }));
-      notify(`Import finished. ${summary.itemsAdded.toLocaleString()} images indexed.`);
     } catch (error) {
       // Keep the committed grid and the interrupted state; the error is inline
       // with one explicit retry, never an automatic one.
@@ -284,7 +318,28 @@ export function useCatalogSession({
     } finally {
       setRetrying(false);
     }
-  }, [adapter, data, notify, retrying]);
+  }, [adapter, data, retrying]);
+
+  /**
+   * Cancel addresses the job the user is looking at, not a library. The
+   * control disables on submit; the terminal envelope clears it.
+   */
+  const cancelScan = useCallback(async () => {
+    const sourceId = activeSourceId(data);
+    const progress = sourceId ? live[sourceId] : null;
+    if (!sourceId || !progress) {
+      notify("This import already stopped.");
+      return;
+    }
+    setCancellingJobId(progress.jobId);
+    const result = await adapter.cancelScan(progress.jobId);
+    if (result.status === "notRunning") {
+      setCancellingJobId(null);
+      notify("This import already stopped.");
+      const status = await adapter.status();
+      setData((previous) => ({ ...previous, status, roots: status.roots }));
+    }
+  }, [adapter, data, live, notify]);
 
   const rebuild = useCallback(async () => {
     const status = await adapter.rebuild();
@@ -297,7 +352,8 @@ export function useCatalogSession({
       items: [],
     });
     setPhase("empty");
-    setLiveProgress(null);
+    setLive({});
+    setCancellingJobId(null);
     notify("New library started.");
   }, [adapter, notify]);
 
@@ -305,13 +361,16 @@ export function useCatalogSession({
     data.roots.find(
       (root) => root.sourceId === data.folderSource[data.selectedFolderId ?? ""],
     ) ?? null;
+  const activeProgress = activeRoot ? live[activeRoot.sourceId] ?? null : null;
+  const cancelling =
+    cancellingJobId !== null && activeProgress?.jobId === cancellingJobId;
   const scopedRetryError =
     retryError && retryError.sourceId === activeRoot?.sourceId ? retryError : null;
   const banners: CatalogBanner[] = [
     availabilityBanner(activeRoot),
     scopedRetryError
       ? retryFailureBanner(scopedRetryError.message)
-      : scanBanner(activeRoot, liveProgress),
+      : scanBanner(activeRoot, activeProgress, cancelling),
   ].filter((banner): banner is CatalogBanner => banner !== null);
 
   const rootById = new Map(data.roots.map((root) => [root.sourceId, root]));
@@ -338,10 +397,11 @@ export function useCatalogSession({
     folder,
     activeRoot,
     items: data.items,
-    previewsAvailable: (activeRoot?.availability ?? "available") === "available",
+    sourceAvailable: (activeRoot?.availability ?? "available") === "available",
     banners,
     busy,
     retrying,
+    cancelling,
     dialogOpen,
     adding,
     addError,
@@ -353,6 +413,12 @@ export function useCatalogSession({
     chooseFolder,
     openExisting,
     retryScan,
+    cancelScan,
     rebuild,
   };
+}
+
+function activeSourceId(data: Data): string | null {
+  const folderId = data.selectedFolderId;
+  return folderId ? data.folderSource[folderId] ?? null : null;
 }
