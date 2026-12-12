@@ -275,6 +275,14 @@ export function MediaBrowserSession({
     </div>
   );
   const headerCount = catalogEnabled ? totalItems : items.length;
+  const showFolderStrip =
+    state === "ready" &&
+    !selection.mode &&
+    childFolders.length > 0 &&
+    !deferredSearch.trim() &&
+    (!catalogEnabled ||
+      (catalogController.phase !== "recoveryRequired" &&
+        catalogController.phase !== "unavailable"));
   return (
     <div
       ref={browserRoot}
@@ -427,6 +435,21 @@ export function MediaBrowserSession({
                 </div>
               </>
             )}
+            {showFolderStrip && (
+              <div
+                className="folder-strip"
+                role="group"
+                aria-label={`Subfolders in ${folder?.name ?? "this folder"}`}
+              >
+                <FolderTiles folders={childFolders} onOpen={selectFolder} />
+                {childFolders.length > FOLDER_TILE_LIMIT && (
+                  <span className="supported-types">
+                    Showing the first {FOLDER_TILE_LIMIT} subfolders. Open the
+                    sidebar for the rest.
+                  </span>
+                )}
+              </div>
+            )}
             {catalogEnabled &&
             (catalogController.phase === "recoveryRequired" ||
               catalogController.phase === "unavailable") ? (
@@ -480,26 +503,6 @@ export function MediaBrowserSession({
               </div>
             ) : state === "ready" && items.length > 0 ? (
               <>
-                {!selection.mode &&
-                  childFolders.length > 0 &&
-                  !deferredSearch.trim() && (
-                    <div
-                      className="folder-strip"
-                      role="group"
-                      aria-label={`Subfolders in ${folder?.name ?? "this folder"}`}
-                    >
-                      <FolderTiles
-                        folders={childFolders}
-                        onOpen={selectFolder}
-                      />
-                      {childFolders.length > FOLDER_TILE_LIMIT && (
-                        <span className="supported-types">
-                          Showing the first {FOLDER_TILE_LIMIT} subfolders. Open
-                          the sidebar for the rest.
-                        </span>
-                      )}
-                    </div>
-                  )}
                 <ImageGrid
                   key={`${selected}:${deferredSearch.trim().toLocaleLowerCase()}`}
                   items={items}
@@ -514,7 +517,7 @@ export function MediaBrowserSession({
                   onBegin={selection.begin}
                 />
               </>
-            ) : (
+            ) : showFolderStrip ? null : (
               <div className="state-panel">
                 {state === "loading" ? (
                   <>

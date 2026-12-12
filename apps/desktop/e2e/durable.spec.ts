@@ -948,18 +948,19 @@ test("a first import into an empty library reveals nested folders lazily", async
   await expect(tree.getByRole("button", { name: /^2024 3/ })).toBeVisible();
   await expect(tree.getByRole("button", { name: /^Empty 0/ })).toBeVisible();
 
-  // Selecting the children-only folder offers the direct path into its
-  // subfolders instead of "no images / add another source".
+  // Selecting the children-only folder shows the same top-aligned subfolder
+  // strip as a mixed folder, without a centred intermediate state.
   await tree.getByRole("button", { name: /^Events 975/ }).click();
-  const panel = page.locator(".state-panel");
+  const childStrip = page.getByRole("group", { name: "Subfolders in Events" });
+  await expect(childStrip).toBeVisible();
   await expect(
-    panel.getByRole("heading", { name: "This folder has subfolders" }),
-  ).toBeVisible();
+    page.getByRole("heading", { name: "This folder has subfolders" }),
+  ).toHaveCount(0);
   await expect(page.getByText("No images in this folder")).toHaveCount(0);
   await expect(page.getByText("Add a different folder")).toHaveCount(0);
 
   // A mixed folder: its own previews plus a nested child.
-  await panel.getByRole("button", { name: /^2024/ }).click();
+  await childStrip.getByRole("button", { name: /^2024/ }).click();
   await expect(
     page.getByRole("button", { name: "Open jan.png" }),
   ).toBeVisible();
@@ -998,22 +999,20 @@ test("children-only many-folder cards remain bounded and keyboard reachable", as
   const tree = page.getByRole("navigation", { name: "Folders" });
   await tree.getByRole("button", { name: /^Events 975/ }).click();
 
-  const panel = page.locator(".state-panel");
+  const strip = page.getByRole("group", { name: "Subfolders in Events" });
+  await expect(strip).toBeVisible();
   await expect(
-    panel.getByRole("heading", { name: "This folder has subfolders" }),
-  ).toBeVisible();
-  const area = panel.locator(".folder-state-actions");
-  const cards = area.locator(".folder-tile");
+    page.getByRole("heading", { name: "This folder has subfolders" }),
+  ).toHaveCount(0);
+  const cards = strip.locator(".folder-tile");
   await expect(cards).toHaveCount(12);
-  await expect(
-    panel.getByText(
-      "Showing the first 12 subfolders. Open the sidebar for the rest.",
-    ),
-  ).toBeVisible();
-  await expect(area).toHaveCSS("overflow-y", "auto");
+  await expect(strip).toContainText(
+    "Showing the first 12 subfolders. Open the sidebar for the rest.",
+  );
+  await expect(strip).toHaveCSS("overflow-y", "auto");
 
   await page.setViewportSize({ width: 640, height: 480 });
-  const bounds = await area.evaluate((node) => ({
+  const bounds = await strip.evaluate((node) => ({
     maxHeight: getComputedStyle(node).maxHeight,
     clientHeight: node.clientHeight,
     scrollHeight: node.scrollHeight,
@@ -1022,11 +1021,6 @@ test("children-only many-folder cards remain bounded and keyboard reachable", as
   expect(bounds.maxHeight).toBe("120px");
   expect(bounds.scrollHeight).toBeGreaterThan(bounds.clientHeight);
   expect(bounds.pageOverflow).toBe(0);
-  await expect(
-    panel.getByText(
-      "Showing the first 12 subfolders. Open the sidebar for the rest.",
-    ),
-  ).toBeVisible();
 
   await cards.first().focus();
   for (let index = 0; index < 11; index += 1) {
@@ -1235,18 +1229,25 @@ test("a mixed folder lists direct child tiles above its own photos", async ({
     );
   });
   expect(above).toBe(true);
+  const mixedStripBox = await strip.boundingBox();
 
-  // The tile navigates to the children-only folder.
+  // The tile navigates to the children-only folder, which uses the same
+  // top-aligned strip and has no centred intermediary copy.
   await strip.getByRole("button", { name: /^Events 975/ }).click();
+  const childStrip = main.getByRole("group", { name: "Subfolders in Events" });
+  await expect(childStrip).toBeVisible();
+  const childStripBox = await childStrip.boundingBox();
+  expect(childStripBox?.x).toBeCloseTo(mixedStripBox!.x, 0);
+  expect(childStripBox?.y).toBeCloseTo(mixedStripBox!.y, 0);
   await expect(
     main.getByRole("heading", { name: "This folder has subfolders" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(
+    main.getByText("Choose a subfolder to see its images."),
+  ).toHaveCount(0);
 
   // A nested mixed folder gets the same treatment above its own photos.
-  await main
-    .locator(".state-panel")
-    .getByRole("button", { name: /^2024/ })
-    .click();
+  await childStrip.getByRole("button", { name: /^2024/ }).click();
   await expect(
     main.getByRole("button", { name: "Open jan.png" }),
   ).toBeVisible();
