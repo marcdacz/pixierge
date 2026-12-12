@@ -1,0 +1,79 @@
+/* Spike-only additions. Existing tokens, spacing scale and component classes do the rest. */
+.catalog-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-shrink: 0;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--status-warning);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--content);
+}
+.catalog-banner[data-tone="info"] {
+  border-left-color: var(--status-info);
+}
+.catalog-banner-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--status-warning);
+}
+.catalog-banner[data-tone="info"] .catalog-banner-icon {
+  color: var(--status-info);
+}
+.catalog-banner-spin {
+  animation: spin 1.4s linear infinite;
+}
+.catalog-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.catalog-banner-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--content);
+}
+.catalog-banner-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--content-muted);
+}
+.catalog-banner-action {
+  flex-shrink: 0;
+}
+.folder-dialog .catalog-dialog-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--status-danger);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+.folder-dialog .catalog-dialog-error p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--content);
+}
+@media (max-width: 640px) {
+  .catalog-banner {
+    margin-bottom: 12px;
+    padding: 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .catalog-banner-action {
+    margin-left: 26px;
+  }
+}
