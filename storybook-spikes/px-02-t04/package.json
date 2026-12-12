@@ -1,0 +1,13 @@
+{
+  "name": "pixierge-px-02-t04-spike",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Private Storybook prototype for PX-02-T04. Not production code.",
+  "scripts": {
+    "storybook": "../../node_modules/.bin/storybook dev -p 6104 --host 127.0.0.1 --no-open",
+    "build-storybook": "../../node_modules/.bin/storybook build -o /Users/marcdacz/.hermes/profiles/pixierge/cache/scratch/px-02-t04-storybook-aligned",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "test": "../../node_modules/.bin/vitest run --config vitest.config.ts"
+  }
+}
