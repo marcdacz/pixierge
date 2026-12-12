@@ -43,7 +43,10 @@ test("approved breadcrumbs, folder cards and truncation hold at desktop and mobi
   await page.getByRole("button", { name: "Camp 6 images" }).click();
   const more = page.getByRole("button", { name: "Show 2 hidden folders" });
   await expect(more).toBeVisible();
-  await more.click();
+  await path.getByRole("button", { name: "Field notes" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(
     page.getByRole("dialog", { name: "Hidden folders" }),
   ).toBeVisible();
