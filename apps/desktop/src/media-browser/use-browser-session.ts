@@ -15,6 +15,7 @@ import {
   type Library,
   type LibraryAdapter,
 } from "./model";
+import type { CatalogController } from "./use-catalog-session";
 export type BrowserSessionOptions = {
   initialLibrary: Library;
   initialExpandedFolders?: string[];
@@ -27,17 +28,20 @@ export type BrowserSessionOptions = {
   initialPhotosOnly?: boolean;
   initialSearch?: string;
 };
-export function useBrowserSession({
-  initialLibrary,
-  adapter,
-  initialState = "ready",
-  initialSelection = [],
-  brokenImage = false,
-  failFirstAction = false,
-  initialSidebarCollapsed = false,
-  initialPhotosOnly = false,
-  initialSearch = "",
-}: BrowserSessionOptions) {
+export function useBrowserSession(
+  {
+    initialLibrary,
+    adapter,
+    initialState = "ready",
+    initialSelection = [],
+    brokenImage = false,
+    failFirstAction = false,
+    initialSidebarCollapsed = false,
+    initialPhotosOnly = false,
+    initialSearch = "",
+  }: BrowserSessionOptions,
+  catalog?: CatalogController,
+) {
   const [library, setLibrary] = useState<Library>(() => initialLibrary);
   const [state, setState] = useState(initialState),
     [error, setError] = useState(
@@ -78,12 +82,25 @@ export function useBrowserSession({
     [],
   );
   const deferredSearch = useDeferredValue(search);
+  // In durable mode the catalog is the only source of folders and items.
+  const libraryView = catalog ? catalog.library : library;
+  const selectedView = catalog ? catalog.selected || "field" : selected;
+  const stateView: BrowserState = catalog
+    ? catalog.phase === "loading" || catalog.phase === "idle"
+      ? "loading"
+      : catalog.phase === "ready"
+        ? "ready"
+        : catalog.phase === "empty"
+          ? "empty"
+          : "error"
+    : state;
+  const errorView = catalog ? catalog.error : error;
   const items = useMemo(() => {
-    const folderIds = descendantFolderIds(library.folders, selected);
+    const folderIds = descendantFolderIds(libraryView.folders, selectedView);
     const query = deferredSearch.trim().toLocaleLowerCase();
-    const list = library.items.filter(
+    const list = libraryView.items.filter(
       (i) =>
-        (selected === "field" || folderIds.has(i.folderId)) &&
+        (selectedView === "field" || folderIds.has(i.folderId)) &&
         (!query || i.name.toLocaleLowerCase().includes(query)),
     );
     return brokenImage
@@ -97,8 +114,21 @@ export function useBrowserSession({
             : i,
         )
       : list;
-  }, [library, selected, brokenImage, deferredSearch]);
+  }, [libraryView, selectedView, brokenImage, deferredSearch]);
   const selection = useMediaSelection(items.length, initialSelection);
+  // Switching library or folder in durable mode starts from a clean view:
+  // no stale selection, viewer or search from the previous library. The
+  // controller object is recreated every render, so the mode flag is the dependency.
+  const catalogMode = Boolean(catalog);
+  useEffect(() => {
+    if (!catalogMode) return;
+    selection.cancel();
+    setActiveId(null);
+    setRestoreId(null);
+    setSearch("");
+    // selection is intentionally not a dependency; it changes every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogMode, selectedView]);
 
   function focusSelectionControl() {
     requestAnimationFrame(() =>
@@ -116,6 +146,8 @@ export function useBrowserSession({
     focusSelectionControl();
   }
   async function performAction(target: string) {
+    // Durable mode has no file actions until PX-06/PX-07.
+    if (catalog) return;
     if (!action || !selection.count || actionController.current) return;
     setActionBusy(true);
     setActionError("");
@@ -159,7 +191,7 @@ export function useBrowserSession({
       setActionBusy(false);
     }
   }
-  const folder = library.folders.find((f) => f.id === selected);
+  const folder = libraryView.folders.find((f) => f.id === selectedView);
   function notify(message: string, persistent = false) {
     setNotice(message);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -182,6 +214,10 @@ export function useBrowserSession({
     );
   }
   async function chooseDemo() {
+    if (catalog) {
+      await catalog.addFolder();
+      return;
+    }
     if (!adapter) return;
     retryLocal.current = false;
     picker.current?.close();
@@ -201,6 +237,7 @@ export function useBrowserSession({
     }
   }
   function chooseLocal(files: FileList | null) {
+    if (catalog) return;
     retryLocal.current = true;
     if (!files?.length) return;
     picker.current?.close();
@@ -238,6 +275,11 @@ export function useBrowserSession({
   }, [activeId]);
   function selectFolder(id: string) {
     if (selection.mode) return;
+    if (catalog) {
+      setRestoreId(null);
+      void catalog.selectFolder(id);
+      return;
+    }
     setSelected(id);
     setRestoreId(null);
   }
@@ -276,10 +318,25 @@ export function useBrowserSession({
     focusSelectionControl();
   }
   function cancelRead() {
+    if (catalog) {
+      void catalog.cancelImport();
+      return;
+    }
     controller.current?.abort();
     setState(library.items.length ? "ready" : "empty");
   }
   function retryRead() {
+    if (catalog) {
+      if (
+        catalog.scan &&
+        ["interrupted", "failed", "cancelled", "partial"].includes(
+          catalog.scan.state,
+        )
+      )
+        void catalog.retryImport();
+      else void catalog.retryStartup();
+      return;
+    }
     if (retryLocal.current) fileInput.current?.click();
     else void chooseDemo();
   }
@@ -296,10 +353,13 @@ export function useBrowserSession({
     retryRead,
     beginAction,
     closeAction,
-    library,
-    state,
-    error,
-    selected,
+    library: libraryView,
+    state: stateView,
+    error: errorView,
+    selected: selectedView,
+    catalog,
+    previewCache: catalog?.previewCache,
+    totalItems: catalog?.totalItems ?? items.length,
     size,
     setSize,
     search,

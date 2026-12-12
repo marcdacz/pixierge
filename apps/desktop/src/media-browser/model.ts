@@ -5,6 +5,10 @@ export type MediaItem = {
   thumbnail: string;
   /** Browser-local source only; decoded thumbnails are generated on demand. */
   sourceFile?: File;
+  /** Catalog item id for the durable library; previews are read by this id. */
+  previewId?: string;
+  /** Lowercased indexed extension, used to type preview bytes. */
+  extension?: string;
   full: string;
   width: number;
   height: number;
@@ -15,6 +19,8 @@ export type MediaFolder = {
   name: string;
   path: string;
   count: number;
+  /** Direct child folders reported by the catalog (children load lazily). */
+  childCount?: number;
 };
 export type Library = { folders: MediaFolder[]; items: MediaItem[] };
 export type LibraryAdapter = {

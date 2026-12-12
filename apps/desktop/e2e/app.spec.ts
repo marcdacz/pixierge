@@ -1,7 +1,9 @@
 import { test, expect } from "@playwright/test";
 import { resolve } from "node:path";
 import { checkAccessibility } from "./accessibility";
-const app = "http://127.0.0.1:5174";
+const app =
+  process.env.PX_APP_URL ??
+  `http://127.0.0.1:${process.env.PX_APP_PORT ?? "5174"}`;
 test("app starts empty without sample fixtures and toggles/persists its theme", async ({
   page,
 }) => {

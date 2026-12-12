@@ -17,6 +17,9 @@ export function FolderSwitcher({
   count,
   busy,
   onSelect,
+  onExpand,
+  onLoadMore,
+  moreFolders,
   onAdd,
 }: {
   folders: MediaFolder[];
@@ -26,6 +29,9 @@ export function FolderSwitcher({
   count: number;
   busy: boolean;
   onSelect: (id: string) => void;
+  onExpand?: (id: string) => void;
+  onLoadMore?: (id: string) => void;
+  moreFolders?: Record<string, string>;
   onAdd: () => void;
 }) {
   const optionsId = useId();
@@ -102,6 +108,9 @@ export function FolderSwitcher({
             folders={folders}
             selected={selected}
             label="Choose folder"
+            onExpand={onExpand}
+            onLoadMore={onLoadMore}
+            moreFolders={moreFolders}
             onSelect={(id) => {
               onSelect(id);
               setOpen(false);

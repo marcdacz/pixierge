@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rusqlite::params;
 use serde_json::Value;
 
-use crate::scoped_source::ScopedSource;
+use crate::scoped_source::{ScopedSource, MAX_FILE_READ_BYTES};
 
 use super::error::{store_error_from_sql, CatalogError};
 use super::fold;
 use super::payload::{
-    CancelScan, Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems, RebuildOutcome,
-    ScanDiagnostics, ScanEvent, ScanOutcome, ScanWatermarks, SourceState,
+    CancelScan, Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems, PreviewBytes,
+    RebuildOutcome, ScanDiagnostics, ScanEvent, ScanOutcome, ScanWatermarks, SourceState,
 };
 use super::probe::{self, Probe};
 use super::repo::{self, DEFAULT_FOLDER_LIMIT, DEFAULT_ITEM_LIMIT, MAX_CURSOR_LEN, MAX_LIMIT};
@@ -116,6 +116,19 @@ impl CatalogService {
         }
     }
 
+    /// A service that answers store health with an explicit startup failure
+    /// instead of exiting before the window exists.
+    pub fn unavailable(detail: impl Into<String>, document_token: impl Into<String>) -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                document_token: document_token.into(),
+                store: CatalogStore::unavailable(PathBuf::new(), detail),
+                jobs: Vec::new(),
+                replacements: Vec::new(),
+            }),
+        }
+    }
+
     /// The token the host hands to the current document.
     pub fn document_token(&self) -> String {
         self.lock().document_token.clone()
@@ -163,7 +176,11 @@ impl CatalogService {
     pub fn catalog_status(&self, request: &Value) -> Result<CatalogStatus, CatalogError> {
         let mut inner = self.lock();
         self.check_token(&inner, request)?;
-
+        // An unavailable store is retried here: the command is the approved
+        // "Try again" path and must not reread a stale in-memory verdict.
+        if matches!(inner.store.state(), StoreState::Unavailable { .. }) {
+            inner.store.reopen();
+        }
         let status = match inner.store.state() {
             StoreState::Ready { .. } => "ok",
             StoreState::Corrupt { .. } | StoreState::VersionUnsupported { .. } => {
@@ -324,6 +341,43 @@ impl CatalogService {
 
         let connection = inner.store.connection()?;
         repo::list_items(connection, &folder_id, limit, cursor.as_deref())
+    }
+
+    /// One item's encoded bytes: the only filesystem read the renderer can
+    /// cause, addressed by item id alone. RAW is refused before the file is
+    /// opened, an oversized file is refused before allocation, and the
+    /// recorded root is reopened descriptor-relatively so a moved or replaced
+    /// source expires instead of serving another directory's file.
+    pub fn read_preview(&self, request: &Value) -> Result<PreviewBytes, CatalogError> {
+        let inner = self.lock();
+        self.check_token(&inner, request)?;
+        let item_id = parse_id(request.get("itemId"))?;
+
+        let connection = inner.store.connection()?;
+        let target = repo::preview_target(connection, &item_id)?;
+
+        // Format gate first: a RAW item is refused without touching the disk.
+        let extension = target.extension.to_ascii_lowercase();
+        if !scan::PREVIEW_EXTENSIONS.contains(&extension.as_str()) {
+            return Err(CatalogError::PreviewUnsupported);
+        }
+        if target.byte_size < 0 || target.byte_size as u64 > MAX_FILE_READ_BYTES as u64 {
+            return Err(CatalogError::PreviewTooLarge);
+        }
+
+        let root = ScopedSource::open(Path::new(&target.root_path)).map_err(preview_fs_error)?;
+        // The path must still hold the directory registration recorded.
+        if u64::try_from(target.volume_id).ok() != Some(root.device())
+            || u64::try_from(target.dir_ino).ok() != Some(root.inode())
+        {
+            return Err(CatalogError::SourceUnavailable);
+        }
+
+        let mut components = components_from_relative_path(&target.folder_relative_path)?;
+        components.push(target.item_name);
+        root.read_file(&components, MAX_FILE_READ_BYTES)
+            .map(PreviewBytes)
+            .map_err(preview_fs_error)
     }
 
     /// Probe one root and report availability, scan state and counts.
@@ -972,21 +1026,27 @@ fn resolve_scan_target(
         Some(uuid) => repo::folder_target(conn, source_id, uuid)?,
         None => repo::root_folder_target(conn, source_id)?,
     };
-    let components = if folder.relative_path.is_empty() {
-        Vec::new()
-    } else {
-        let parts: Vec<String> = folder.relative_path.split('/').map(str::to_owned).collect();
-        if parts
-            .iter()
-            .any(|part| part.is_empty() || part == "." || part == "..")
-        {
-            return Err(CatalogError::StoreCorrupt {
-                detail: "a folder row has an unusable relative path".to_owned(),
-            });
-        }
-        parts
-    };
+    let components = components_from_relative_path(&folder.relative_path)?;
     Ok((folder, components))
+}
+
+/// Split a stored folder path into descriptor-relative components. An unusable
+/// stored path is a catalog defect, not a caller error, so it never becomes
+/// `INVALID_REQUEST`.
+fn components_from_relative_path(relative_path: &str) -> Result<Vec<String>, CatalogError> {
+    if relative_path.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parts: Vec<String> = relative_path.split('/').map(str::to_owned).collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(CatalogError::StoreCorrupt {
+            detail: "a folder row has an unusable relative path".to_owned(),
+        });
+    }
+    Ok(parts)
 }
 
 fn parse_batch_size(value: Option<&Value>) -> Result<u32, CatalogError> {
@@ -1012,6 +1072,19 @@ fn scan_open_error(error: std::io::Error) -> CatalogError {
             }
             _ => CatalogError::AccessDenied,
         },
+    }
+}
+
+/// A preview read failure reuses the approved codes: a permission denial is
+/// `ACCESS_DENIED`, a file that grew past the cap is `PREVIEW_TOO_LARGE`, and
+/// everything else (moved or replaced root, vanished or changed file, a
+/// symlink or hard link where a regular file was indexed) is a source that is
+/// no longer available.
+fn preview_fs_error(error: std::io::Error) -> CatalogError {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => CatalogError::AccessDenied,
+        std::io::ErrorKind::FileTooLarge => CatalogError::PreviewTooLarge,
+        _ => CatalogError::SourceUnavailable,
     }
 }
 
@@ -1370,5 +1443,30 @@ mod tests {
             "finalising drops the job from the registry"
         );
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn status_retries_an_unavailable_store_but_keeps_a_startup_failure() {
+        let base = scratch("status-retry");
+        let blocker = base.join("later");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let missing = blocker.join("catalog.sqlite3");
+        let service = CatalogService::open(&missing);
+        let token = service.document_token();
+        let request = serde_json::json!({ "documentToken": token });
+        let unavailable = service.catalog_status(&request).unwrap();
+        assert_eq!(unavailable.status, "unavailable");
+
+        std::fs::remove_file(&blocker).unwrap();
+        std::fs::create_dir_all(&blocker).unwrap();
+        let ready = service.catalog_status(&request).unwrap();
+        assert_eq!(ready.status, "ok");
+
+        let startup = CatalogService::unavailable("no app data", "d-test");
+        let status = startup
+            .catalog_status(&serde_json::json!({ "documentToken": "d-test" }))
+            .unwrap();
+        assert_eq!(status.status, "unavailable");
+        assert_eq!(status.store.detail.as_deref(), Some("no app data"));
     }
 }

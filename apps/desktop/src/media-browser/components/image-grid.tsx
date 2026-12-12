@@ -7,12 +7,14 @@ import {
   useEffect,
 } from "react";
 import { ThumbnailCache } from "../thumbnail-cache";
+import type { PreviewCache } from "../catalog-preview";
 import { useThumbnail } from "../use-thumbnail";
 import { ImageOff, Check } from "lucide-react";
 import { gridWindow, type MediaItem } from "../model";
 const ImageTile = memo(function ImageTile({
   item,
   cache,
+  previewCache,
   index,
   onOpen,
   register,
@@ -29,12 +31,13 @@ const ImageTile = memo(function ImageTile({
   onBegin: (id: string) => void;
   item: MediaItem;
   cache: ThumbnailCache;
+  previewCache?: PreviewCache;
   index: number;
   onOpen: (index: number) => void;
   register: (id: string, node: HTMLButtonElement | null) => void;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
-  const thumbnail = useThumbnail(item, cache);
+  const thumbnail = useThumbnail(item, cache, previewCache);
   const failed =
     thumbnail.error ||
     (thumbnail.url !== undefined && failedSource === thumbnail.url);
@@ -88,10 +91,19 @@ const ImageTile = memo(function ImageTile({
     >
       <span className="thumbnail">
         {failed ? (
-          <span className="thumbnail-error">
-            <ImageOff size={24} />
-            Preview unavailable
-          </span>
+          thumbnail.reason === "PREVIEW_UNSUPPORTED" ||
+          thumbnail.reason === "PREVIEW_TOO_LARGE" ? (
+            <span className="thumbnail-error">
+              {thumbnail.reason === "PREVIEW_UNSUPPORTED"
+                ? "No preview"
+                : "Preview too large"}
+            </span>
+          ) : (
+            <span className="thumbnail-error">
+              <ImageOff size={24} />
+              Preview unavailable
+            </span>
+          )
         ) : thumbnail.url ? (
           <img
             src={thumbnail.url}
@@ -126,6 +138,7 @@ export function ImageGrid({
   isSelected = () => false,
   onToggle = () => {},
   onBegin = () => {},
+  previewCache,
 }: {
   photosOnly?: boolean;
   selecting?: boolean;
@@ -136,6 +149,7 @@ export function ImageGrid({
   size: number;
   onOpen: (index: number) => void;
   restoreId: string | null;
+  previewCache?: PreviewCache;
 }) {
   const [cache] = useState(() => new ThumbnailCache());
   useEffect(() => () => cache.dispose(), [cache]);
@@ -268,6 +282,7 @@ export function ImageGrid({
               key={item.id}
               item={item}
               cache={cache}
+              previewCache={previewCache}
               photosOnly={photosOnly}
               index={layout.start + i}
               onOpen={onOpen}

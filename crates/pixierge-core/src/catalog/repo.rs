@@ -612,6 +612,51 @@ pub(crate) fn folder_target(
     .ok_or(CatalogError::SourceNotFound)
 }
 
+/// Everything a preview read needs, resolved from the item id alone. The
+/// caller supplies no name, path or extension; those come from the stored row.
+/// The root identity is included so the read can refuse a replaced directory.
+#[derive(Debug, Clone)]
+pub(crate) struct PreviewTarget {
+    pub root_path: String,
+    pub volume_id: i64,
+    pub dir_ino: i64,
+    pub folder_relative_path: String,
+    pub item_name: String,
+    pub extension: String,
+    pub byte_size: i64,
+}
+
+/// Resolve one item row to the file it names. A missing row is
+/// `ITEM_NOT_FOUND`: the page the renderer holds may be older than the catalog.
+pub(crate) fn preview_target(
+    conn: &Connection,
+    item_uuid: &str,
+) -> Result<PreviewTarget, CatalogError> {
+    conn.query_row(
+        "SELECT s.root_path, s.volume_id, s.dir_ino, f.relative_path, i.name, i.extension, \
+                i.byte_size \
+         FROM items i \
+         JOIN folders f ON f.id = i.folder_id \
+         JOIN sources s ON s.id = i.source_id \
+         WHERE i.uuid = ?1",
+        [item_uuid],
+        |row| {
+            Ok(PreviewTarget {
+                root_path: row.get(0)?,
+                volume_id: row.get(1)?,
+                dir_ino: row.get(2)?,
+                folder_relative_path: row.get(3)?,
+                item_name: row.get(4)?,
+                extension: row.get(5)?,
+                byte_size: row.get(6)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(sql_error)?
+    .ok_or(CatalogError::ItemNotFound)
+}
+
 /// Direct children of one folder, ordered by `(name_fold, id)`.
 /// `parent_uuid: None` lists the source's top-level folders.
 pub fn list_folders(
