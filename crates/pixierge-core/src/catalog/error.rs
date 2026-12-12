@@ -3,6 +3,8 @@
 //! Every rejection carries exactly `code`, `message` and `retryable`.
 //! `SOURCE_OVERLAPS` is the single additive exception: it also carries a
 //! `conflict` object naming the registered root that already covers the folder.
+//! `SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION` adds a one-use `replacementToken`
+//! that names the exact directory the caller is being asked to adopt.
 
 use serde::Serialize;
 
@@ -18,6 +20,8 @@ pub const STORE_VERSION_UNSUPPORTED_MESSAGE: &str =
 pub const ACCESS_DENIED_MESSAGE: &str =
     "This folder cannot be accessed. Check permissions and try again.";
 pub const SOURCE_UNAVAILABLE_MESSAGE: &str = "This folder is no longer available. Choose it again.";
+pub const SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION_MESSAGE: &str =
+    "A different folder is at this location.";
 
 /// Which direction the rejected root overlaps the registered one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +57,11 @@ pub struct ErrorEnvelope {
     pub retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict: Option<Conflict>,
+    /// Present only on `SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION`: an opaque,
+    /// single-use token the caller echoes back to adopt the exact directory it
+    /// just proved is at the registered path.
+    #[serde(rename = "replacementToken", skip_serializing_if = "Option::is_none")]
+    pub replacement_token: Option<String>,
 }
 
 /// A contract-level failure. Store states are represented by three distinct
@@ -80,6 +89,11 @@ pub enum CatalogError {
     },
     SourceUnavailable,
     AccessDenied,
+    /// A different directory now occupies a registered path. Nothing was
+    /// written; the caller must confirm adoption with the carried token.
+    SourceReplacementRequiresConfirmation {
+        replacement_token: String,
+    },
 }
 
 impl CatalogError {
@@ -103,6 +117,9 @@ impl CatalogError {
             Self::StoreVersionUnsupported { .. } => "STORE_VERSION_UNSUPPORTED",
             Self::SourceUnavailable => "SOURCE_UNAVAILABLE",
             Self::AccessDenied => "ACCESS_DENIED",
+            Self::SourceReplacementRequiresConfirmation { .. } => {
+                "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION"
+            }
         }
     }
 
@@ -120,6 +137,9 @@ impl CatalogError {
             Self::StoreVersionUnsupported { .. } => STORE_VERSION_UNSUPPORTED_MESSAGE.to_owned(),
             Self::SourceUnavailable => SOURCE_UNAVAILABLE_MESSAGE.to_owned(),
             Self::AccessDenied => ACCESS_DENIED_MESSAGE.to_owned(),
+            Self::SourceReplacementRequiresConfirmation { .. } => {
+                SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION_MESSAGE.to_owned()
+            }
         }
     }
 
@@ -132,6 +152,17 @@ impl CatalogError {
                 | Self::SourceUnavailable
                 | Self::AccessDenied
         )
+    }
+
+    /// The one-use confirmation token, and nothing else, for the single error
+    /// that asks the caller to make a decision.
+    pub fn replacement_token(&self) -> Option<String> {
+        match self {
+            Self::SourceReplacementRequiresConfirmation { replacement_token } => {
+                Some(replacement_token.clone())
+            }
+            _ => None,
+        }
     }
 
     pub fn conflict(&self) -> Option<Conflict> {
@@ -155,6 +186,7 @@ impl CatalogError {
             message: self.message(),
             retryable: self.retryable(),
             conflict: self.conflict(),
+            replacement_token: self.replacement_token(),
         }
     }
 }

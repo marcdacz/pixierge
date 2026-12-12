@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::scoped_source::ScopedSource;
 
 use super::error::{store_error_from_sql, CatalogError};
+use super::fold;
 use super::payload::{
     CancelScan, Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems, RebuildOutcome,
     ScanDiagnostics, ScanEvent, ScanOutcome, ScanWatermarks, SourceState,
@@ -22,6 +23,24 @@ use super::repo::{self, DEFAULT_FOLDER_LIMIT, DEFAULT_ITEM_LIMIT, MAX_CURSOR_LEN
 use super::scan::{self, Committed, ScanControl, Step, StopReason, Walker};
 use super::store::{CatalogStore, StoreState};
 use super::timefmt;
+
+/// How many unconfirmed replacement candidates the process remembers. Tokens
+/// live only in memory, so they die with the process; the cap keeps a client
+/// that repeatedly re-probes a replaced folder from growing the list without
+/// bound.
+const MAX_PENDING_REPLACEMENTS: usize = 64;
+
+/// One unconfirmed replacement, bound to the document that asked, the existing
+/// source at the path, the path itself and the exact probed directory identity.
+/// A mismatch on any part is treated as no confirmation at all.
+struct PendingReplacement {
+    token: String,
+    document_token: String,
+    source_uuid: String,
+    path_fold: String,
+    volume_id: i64,
+    dir_ino: i64,
+}
 
 /// One accepted scan job. Only the jobId names it, so cancelling or
 /// superseding one job can never touch another source's job.
@@ -38,6 +57,7 @@ struct Inner {
     document_token: String,
     store: CatalogStore,
     jobs: Vec<JobEntry>,
+    replacements: Vec<PendingReplacement>,
 }
 
 /// A scan that has been accepted, validated and given a running `scan_runs`
@@ -91,6 +111,7 @@ impl CatalogService {
                 document_token: document_token.into(),
                 store: CatalogStore::open(store_path),
                 jobs: Vec::new(),
+                replacements: Vec::new(),
             }),
         }
     }
@@ -101,9 +122,12 @@ impl CatalogService {
     }
 
     /// Rotate on navigation; a stale page then rejects with `SOURCE_EXPIRED`.
+    /// Pending replacement confirmations belong to the document that asked for
+    /// them, so they die with it.
     pub fn rotate_document_token(&self) -> String {
         let mut inner = self.lock();
         inner.document_token = super::new_id();
+        inner.replacements.clear();
         inner.document_token.clone()
     }
 
@@ -166,20 +190,102 @@ impl CatalogService {
     }
 
     /// Register one top-level folder. Harness-only path in PX-02.
+    ///
+    /// A directory that now occupies a registered path with a different
+    /// identity is never adopted silently: the first attempt reports
+    /// `SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION` with a one-use token and
+    /// leaves the stored identity and every catalog row untouched. Presenting
+    /// that token for the same document, path and freshly probed directory
+    /// adopts exactly that candidate, keeps the source UUID and its rows and
+    /// records the rows as an interrupted import.
     pub fn ensure_source(&self, request: &Value) -> Result<EnsureSource, CatalogError> {
         let mut inner = self.lock();
         self.check_token(&inner, request)?;
 
         let root_path = parse_root_path(request.get("rootPath"))?;
         let display_name = parse_display_name(request.get("displayName"))?;
+        let replacement_token = parse_replacement_token(request.get("replacementToken"))?;
 
-        match probe::probe(&root_path) {
-            Probe::Opened(probe) => {
-                let display_name = display_name.unwrap_or_else(|| probe::folder_name(&root_path));
-                let connection = inner.store.connection_mut()?;
-                repo::register_source(connection, &probe, &display_name)
+        let probe = match probe::probe(&root_path) {
+            Probe::Opened(probe) => probe,
+            Probe::Denied | Probe::Missing | Probe::Symlinked => {
+                return Err(CatalogError::AccessDenied)
             }
-            Probe::Denied | Probe::Missing | Probe::Symlinked => Err(CatalogError::AccessDenied),
+        };
+        let display_name = display_name.unwrap_or_else(|| probe::folder_name(&root_path));
+
+        let Inner {
+            document_token,
+            store,
+            replacements,
+            ..
+        } = &mut *inner;
+        let connection = store.connection_mut()?;
+
+        match repo::register_source(connection, &probe, &display_name)? {
+            repo::Registration::Registered(registered) => {
+                // Seeing the recorded directory at its path ends any
+                // replacement episode: a candidate observed before this return
+                // must be confirmed afresh, so its tokens die here.
+                replacements.retain(|pending| pending.source_uuid != registered.source.id);
+                Ok(registered)
+            }
+            repo::Registration::ReplacementRefused { source_uuid } => {
+                let path_fold = fold::fold(probe.path());
+                // The token is only valid for this document, this registered
+                // source, this path and this exact probed directory.
+                let confirmed = replacement_token.filter(|token| {
+                    replacements.iter().any(|pending| {
+                        pending.token == *token
+                            && pending.document_token == *document_token
+                            && pending.source_uuid == source_uuid
+                            && pending.path_fold == path_fold
+                            && pending.volume_id == probe.volume_id()
+                            && pending.dir_ino == probe.dir_ino()
+                    })
+                });
+                match confirmed {
+                    Some(_) => {
+                        // One use only, and every other outstanding candidate
+                        // for this source dies with it. The adopted source has
+                        // no live run any more: the transaction retired it, so
+                        // the resumed scan cannot commit or finalise on top of
+                        // this state.
+                        replacements.retain(|pending| pending.source_uuid != source_uuid);
+                        repo::adopt_replacement(connection, &source_uuid, &probe)
+                    }
+                    None => {
+                        let token = super::new_id();
+                        // A probe that observes a different candidate than the
+                        // one a pending token names invalidates that token: a
+                        // directory that comes back later must be confirmed
+                        // again, never adopted by a token issued before the
+                        // substitution. Tokens from a previous document can
+                        // never match either, and the oldest candidate is
+                        // dropped at the cap so the list stays bounded.
+                        replacements.retain(|pending| {
+                            pending.document_token == *document_token
+                                && (pending.source_uuid != source_uuid
+                                    || (pending.volume_id == probe.volume_id()
+                                        && pending.dir_ino == probe.dir_ino()))
+                        });
+                        if replacements.len() >= MAX_PENDING_REPLACEMENTS {
+                            replacements.remove(0);
+                        }
+                        replacements.push(PendingReplacement {
+                            token: token.clone(),
+                            document_token: document_token.clone(),
+                            source_uuid,
+                            path_fold,
+                            volume_id: probe.volume_id(),
+                            dir_ino: probe.dir_ino(),
+                        });
+                        Err(CatalogError::SourceReplacementRequiresConfirmation {
+                            replacement_token: token,
+                        })
+                    }
+                }
+            }
         }
     }
 
@@ -776,6 +882,26 @@ fn parse_display_name(value: Option<&Value>) -> Result<Option<String>, CatalogEr
     }
 }
 
+/// The opaque confirmation token is validated like every other identifier: a
+/// single bounded string. A malformed token is a bad request; a well-formed one
+/// that does not match a pending candidate simply re-asks for confirmation.
+fn parse_replacement_token(value: Option<&Value>) -> Result<Option<String>, CatalogError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            if !is_document_token(raw) {
+                return Err(CatalogError::InvalidRequest);
+            }
+            let parsed = uuid::Uuid::parse_str(raw).map_err(|_| CatalogError::InvalidRequest)?;
+            if parsed.hyphenated().to_string() != raw.to_ascii_lowercase() {
+                return Err(CatalogError::InvalidRequest);
+            }
+            Ok(Some(parsed.to_string()))
+        }
+        Some(_) => Err(CatalogError::InvalidRequest),
+    }
+}
+
 fn sql_error(error: rusqlite::Error) -> CatalogError {
     store_error_from_sql(&error)
 }
@@ -1119,6 +1245,66 @@ mod tests {
         }
         let other = std::io::Error::from_raw_os_error(libc::EIO);
         assert_eq!(io_error_code(&other), "SCAN_IO_ERROR");
+    }
+
+    #[test]
+    fn adoption_consumes_every_pending_confirmation_for_the_source() {
+        let base = scratch("consume-token");
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("one.jpg"), b"x").unwrap();
+        let service = CatalogService::open(base.join("catalog.sqlite3"));
+        service
+            .ensure_source(&serde_json::json!({
+                "documentToken": service.document_token(),
+                "rootPath": root.to_str().unwrap(),
+            }))
+            .unwrap();
+
+        // A different directory at the registered path, asked twice: two
+        // pending tokens for the same candidate.
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let first = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": service.document_token(),
+                "rootPath": root.to_str().unwrap(),
+            }))
+            .unwrap_err();
+        let first_token = first.replacement_token().expect("a confirmation token");
+        let second = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": service.document_token(),
+                "rootPath": root.to_str().unwrap(),
+            }))
+            .unwrap_err();
+        let second_token = second.replacement_token().expect("a confirmation token");
+        assert_ne!(first_token, second_token);
+        assert_eq!(service.lock().replacements.len(), 2);
+
+        let confirmed = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": service.document_token(),
+                "rootPath": root.to_str().unwrap(),
+                "replacementToken": second_token,
+            }))
+            .unwrap();
+        assert_eq!(confirmed.root_identity, "replaced");
+        assert!(
+            service.lock().replacements.is_empty(),
+            "confirmation consumes its token and every sibling candidate"
+        );
+
+        // Replaying the consumed token is a plain same-directory answer now.
+        let replay = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": service.document_token(),
+                "rootPath": root.to_str().unwrap(),
+                "replacementToken": second_token,
+            }))
+            .unwrap();
+        assert_eq!(replay.root_identity, "same");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
