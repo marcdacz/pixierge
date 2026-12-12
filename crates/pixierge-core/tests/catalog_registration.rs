@@ -519,7 +519,7 @@ fn display_name_defaults_to_the_folder_name() {
 }
 
 #[test]
-fn replaced_directory_keeps_identity_and_marks_rows_stale() {
+fn replaced_directory_requires_confirmation_then_keeps_identity_and_marks_rows_stale() {
     let temp = TempDir::new("replaced");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -540,11 +540,40 @@ fn replaced_directory_keeps_identity_and_marks_rows_stale() {
 
     let service = CatalogService::open(&db);
     let token = service.document_token();
-    let again = service
-        .ensure_source(
-            &json!({"documentToken": token, "rootPath": path, "displayName": "Pictures"}),
-        )
-        .unwrap();
+    let request = json!({"documentToken": token, "rootPath": path, "displayName": "Pictures"});
+
+    // Nothing is adopted before the owner confirms the replacement.
+    let error = service.ensure_source(&request).unwrap_err();
+    assert_eq!(error.code(), "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION");
+    let envelope = serde_json::to_value(error.envelope()).unwrap();
+    assert_eq!(
+        envelope["message"],
+        "A different folder is at this location."
+    );
+    assert_eq!(envelope["retryable"], false);
+    let replacement_token = envelope["replacementToken"]
+        .as_str()
+        .expect("the refusal carries a confirmation token")
+        .to_owned();
+    assert!(uuid::Uuid::parse_str(&replacement_token).is_ok());
+
+    {
+        let connection = Connection::open(&db).unwrap();
+        let (revision, scan_state): (i64, String) = connection
+            .query_row(
+                "SELECT revision, scan_state FROM sources WHERE uuid = ?1",
+                [&first.source.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(revision, first.source.revision, "no revision step");
+        assert_eq!(scan_state, "idle", "no state change before confirmation");
+    }
+
+    // The original candidate still confirms normally.
+    let mut confirmed = request.clone();
+    confirmed["replacementToken"] = json!(replacement_token);
+    let again = service.ensure_source(&confirmed).unwrap();
     assert!(!again.created);
     assert_eq!(again.root_identity, "replaced");
     assert_eq!(again.source.id, first.source.id);

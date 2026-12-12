@@ -15,7 +15,7 @@ use super::payload::{
     EnsureSource, FolderSummary, ItemSummary, LastScanRef, LastScanSummary, ListFolders, ListItems,
     RootSummary, SourceState, SourceView,
 };
-use super::probe::{self, RootProbe};
+use super::probe::{self, Probe, RootProbe};
 use super::timefmt;
 
 pub const DEFAULT_FOLDER_LIMIT: u32 = 200;
@@ -163,53 +163,63 @@ fn last_scan_summary(
     }))
 }
 
+/// The outcome of a registration attempt. A different directory at a
+/// registered path is never written here: the caller must first obtain the
+/// owner's confirmation for that exact probe.
+#[derive(Debug, Clone)]
+pub enum Registration {
+    Registered(EnsureSource),
+    ReplacementRefused { source_uuid: String },
+}
+
 /// Register a top-level folder, or return the existing source for a repeated
-/// path. The overlap check and the inserts share one transaction.
+/// path. The overlap check and the inserts share one transaction. A path whose
+/// directory was replaced is refused rather than adopted; see
+/// [`adopt_replacement`].
 pub fn register_source(
     conn: &mut Connection,
     probe: &RootProbe,
     display_name: &str,
-) -> Result<EnsureSource, CatalogError> {
+) -> Result<Registration, CatalogError> {
     let path_fold = fold::fold(probe.path());
     let now = timefmt::now();
 
     let transaction = conn.transaction().map_err(sql_error)?;
 
     if let Some(existing) = load_source_by_fold(&transaction, &path_fold)? {
-        let identity =
-            if existing.volume_id == probe.volume_id() && existing.dir_ino == probe.dir_ino() {
-                "same"
-            } else {
-                // D-3: the directory at this path was replaced. Keep the source and
-                // its UUID, record the new identity and mark the rows as not
-                // current (an interrupted import) so a rescan is required.
-                transaction
-                .execute(
-                    "UPDATE sources SET volume_id = ?1, dir_ino = ?2, availability = 'available', \
-                     last_probe_at = ?3, scan_state = 'interrupted', revision = revision + 1 \
-                     WHERE id = ?4",
-                    params![probe.volume_id(), probe.dir_ino(), now, existing.id],
-                )
-                .map_err(sql_error)?;
-                "replaced"
-            };
-        if identity == "same" {
+        if existing.volume_id == probe.volume_id() && existing.dir_ino == probe.dir_ino() {
             transaction
                 .execute(
                     "UPDATE sources SET availability = 'available', last_probe_at = ?1 WHERE id = ?2",
                     params![now, existing.id],
                 )
                 .map_err(sql_error)?;
+            let source = load_source_by_uuid(&transaction, &existing.uuid)?;
+            let root = load_root_folder(&transaction, source.id)?;
+            transaction.commit().map_err(sql_error)?;
+            return Ok(Registration::Registered(EnsureSource {
+                status: "registered",
+                created: false,
+                root_identity: "same",
+                source: source_view(&source, &root),
+            }));
         }
-        let source = load_source_by_uuid(&transaction, &existing.uuid)?;
-        let root = load_root_folder(&transaction, source.id)?;
-        transaction.commit().map_err(sql_error)?;
-        return Ok(EnsureSource {
-            status: "registered",
-            created: false,
-            root_identity: identity,
-            source: source_view(&source, &root),
-        });
+        // A folded path names one library entry, but two spellings of one
+        // directory and two case-variant sibling directories fold alike. The
+        // selected candidate is only a replacement when the directory now at
+        // the stored path *is* that candidate; otherwise the request is a
+        // different directory that merely shares the key, and adopting it
+        // would record its identity under the other directory's stored path.
+        if stored_path_holds(&existing.root_path, probe) {
+            // Dropping the transaction rolls the read-only attempt back, so the
+            // stored identity, availability and every catalog row stay exactly
+            // as they were until a confirmation token matches this probe.
+            return Ok(Registration::ReplacementRefused {
+                source_uuid: existing.uuid,
+            });
+        }
+        // Fall through to the ordinary overlap check, which refuses the
+        // request without writing anything.
     }
 
     if let Some((conflict, relation)) = find_overlap(&transaction, &path_fold)? {
@@ -262,10 +272,85 @@ pub fn register_source(
     let source = load_source_by_uuid(&transaction, &source_uuid)?;
     let root = load_root_folder(&transaction, source_id)?;
     transaction.commit().map_err(sql_error)?;
-    Ok(EnsureSource {
+    Ok(Registration::Registered(EnsureSource {
         status: "registered",
         created: true,
         root_identity: "same",
+        source: source_view(&source, &root),
+    }))
+}
+
+/// Whether the directory currently at `root_path` is the exact directory the
+/// caller selected. Only then can the selection be a replacement: two
+/// case-variant siblings on a case-sensitive volume fold to one key without
+/// being one directory, and adopting either under the other's stored path
+/// would leave a source that can never be scanned.
+fn stored_path_holds(root_path: &str, probe: &RootProbe) -> bool {
+    matches!(
+        probe::probe(root_path),
+        Probe::Opened(stored)
+            if stored.volume_id() == probe.volume_id() && stored.dir_ino() == probe.dir_ino()
+    )
+}
+
+/// Adopt a confirmed replacement: record the probed directory as the source's
+/// identity, keep its UUID and every catalog row, and mark the rows as not
+/// current (an interrupted import) so an explicit rescan is required.
+///
+/// Any run still `running` for the source is retired in the same transaction:
+/// it was walking the directory that has just been replaced, so it must not be
+/// able to commit a verified batch into the adopted source or write a terminal
+/// `failed` state over `interrupted`.
+///
+/// The caller is responsible for having matched a one-use token bound to this
+/// source, this path and this exact probe; this function still verifies that
+/// the recorded identity differs before writing, so a stale confirmation can
+/// never spend a revision step on a directory that is already the recorded one.
+pub fn adopt_replacement(
+    conn: &mut Connection,
+    source_uuid: &str,
+    probe: &RootProbe,
+) -> Result<EnsureSource, CatalogError> {
+    let now = timefmt::now();
+    let transaction = conn.transaction().map_err(sql_error)?;
+    let existing = load_source_by_uuid(&transaction, source_uuid)?;
+
+    if existing.volume_id == probe.volume_id() && existing.dir_ino == probe.dir_ino() {
+        let root = load_root_folder(&transaction, existing.id)?;
+        transaction.commit().map_err(sql_error)?;
+        return Ok(EnsureSource {
+            status: "registered",
+            created: false,
+            root_identity: "same",
+            source: source_view(&existing, &root),
+        });
+    }
+
+    // A running run belongs to the directory being replaced. Its own commit and
+    // finalisation guards then find no `running` row, so a resumed scan reports
+    // what is persisted without changing anything.
+    transaction
+        .execute(
+            "UPDATE scan_runs SET state = 'interrupted', finished_at = ?1 \
+             WHERE source_id = ?2 AND state = 'running'",
+            params![now, existing.id],
+        )
+        .map_err(sql_error)?;
+    transaction
+        .execute(
+            "UPDATE sources SET volume_id = ?1, dir_ino = ?2, availability = 'available', \
+             last_probe_at = ?3, scan_state = 'interrupted', revision = revision + 1 \
+             WHERE id = ?4",
+            params![probe.volume_id(), probe.dir_ino(), now, existing.id],
+        )
+        .map_err(sql_error)?;
+    let source = load_source_by_uuid(&transaction, source_uuid)?;
+    let root = load_root_folder(&transaction, source.id)?;
+    transaction.commit().map_err(sql_error)?;
+    Ok(EnsureSource {
+        status: "registered",
+        created: false,
+        root_identity: "replaced",
         source: source_view(&source, &root),
     })
 }
@@ -738,4 +823,55 @@ pub fn list_items(
         total_items,
         revision: source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "pixierge-repo-{}-{nanos}-{label}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn opened(path: &std::path::Path) -> RootProbe {
+        match probe::probe(path.to_str().unwrap()) {
+            Probe::Opened(probe) => probe,
+            other => panic!("expected an opened probe, got {other:?}"),
+        }
+    }
+
+    /// A selection is a replacement candidate only when the directory at the
+    /// stored path is that same directory. A request that resolves to a
+    /// different directory under the same folded key (a case-variant sibling
+    /// on a case-sensitive volume) must not be offered or accepted, because
+    /// adopting it would store its identity under the other path.
+    #[test]
+    fn only_the_directory_at_the_stored_path_is_a_replacement_candidate() {
+        let base = scratch("stored-path");
+        let first = base.join("first");
+        let second = base.join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+
+        let selected = opened(&first);
+        assert!(stored_path_holds(first.to_str().unwrap(), &selected));
+        assert!(stored_path_holds(
+            second.to_str().unwrap(),
+            &opened(&second)
+        ));
+        assert!(!stored_path_holds(second.to_str().unwrap(), &selected));
+        let missing = base.join("gone");
+        assert!(!stored_path_holds(missing.to_str().unwrap(), &selected));
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }
