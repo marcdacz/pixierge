@@ -8,6 +8,7 @@
 
 pub mod error;
 pub mod fold;
+pub mod pattern;
 pub mod payload;
 pub mod probe;
 pub mod repo;
@@ -16,6 +17,9 @@ pub mod schema;
 pub mod service;
 pub mod store;
 pub mod timefmt;
+
+#[cfg(test)]
+mod search_perf;
 
 pub use error::{CatalogError, Conflict, ErrorEnvelope, OverlapRelation};
 pub use payload::StoreStatus;

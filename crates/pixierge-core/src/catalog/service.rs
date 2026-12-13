@@ -1,4 +1,5 @@
-//! The six command handlers, matching the approved PX-02 contracts.
+//! The catalog command handlers, matching the approved PX-02 contracts plus the
+//! approved PX-03-T01 engine search contract.
 //!
 //! This module is engine-side on purpose: the private diagnostic harness and
 //! the future host both call these functions. It knows nothing about Tauri and
@@ -14,12 +15,17 @@ use crate::scoped_source::{ScopedSource, MAX_FILE_READ_BYTES};
 
 use super::error::{store_error_from_sql, CatalogError};
 use super::fold;
+use super::pattern;
 use super::payload::{
     CancelScan, Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems, PreviewBytes,
-    RebuildOutcome, ScanDiagnostics, ScanEvent, ScanOutcome, ScanWatermarks, SourceState,
+    RebuildOutcome, ScanDiagnostics, ScanEvent, ScanOutcome, ScanWatermarks, SearchItems,
+    SourceState,
 };
 use super::probe::{self, Probe};
-use super::repo::{self, DEFAULT_FOLDER_LIMIT, DEFAULT_ITEM_LIMIT, MAX_CURSOR_LEN, MAX_LIMIT};
+use super::repo::{
+    self, DEFAULT_FOLDER_LIMIT, DEFAULT_ITEM_LIMIT, MAX_CURSOR_LEN, MAX_LIMIT,
+    MAX_SEARCH_CURSOR_LEN,
+};
 use super::scan::{self, Committed, ScanControl, Step, StopReason, Walker};
 use super::store::{CatalogStore, StoreState};
 use super::timefmt;
@@ -341,6 +347,35 @@ impl CatalogService {
 
         let connection = inner.store.connection()?;
         repo::list_items(connection, &folder_id, limit, cursor.as_deref())
+    }
+
+    /// One bounded page of filename search results inside a subtree, with one
+    /// breadcrumb trail per distinct result folder and, on the first page, the
+    /// exact match count. Read-only: it never reads the filesystem, so a moved
+    /// or denied source still answers from its last committed rows.
+    pub fn search_items(&self, request: &Value) -> Result<SearchItems, CatalogError> {
+        let inner = self.lock();
+        self.check_token(&inner, request)?;
+
+        let folder_id = parse_id(request.get("folderId"))?;
+        let filename_text = parse_search_text(request.get("filenameText"))?;
+        let folder_pattern = parse_folder_pattern(request.get("folderPattern"))?;
+        // An empty query is not a search; the renderer keeps direct browse.
+        if filename_text.is_none() && folder_pattern.is_none() {
+            return Err(CatalogError::InvalidRequest);
+        }
+        let limit = parse_limit(request.get("limit"), DEFAULT_ITEM_LIMIT)?;
+        let cursor = parse_search_cursor(request.get("cursor"))?;
+
+        let connection = inner.store.connection()?;
+        repo::search_items(
+            connection,
+            &folder_id,
+            filename_text.as_deref(),
+            folder_pattern.as_deref(),
+            limit,
+            cursor.as_deref(),
+        )
     }
 
     /// One item's encoded bytes: the only filesystem read the renderer can
@@ -987,6 +1022,55 @@ fn parse_cursor(value: Option<&Value>) -> Result<Option<String>, CatalogError> {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(raw)) => {
             if raw.is_empty() || raw.len() > MAX_CURSOR_LEN || !raw.is_ascii() {
+                return Err(CatalogError::InvalidRequest);
+            }
+            Ok(Some(raw.clone()))
+        }
+        Some(_) => Err(CatalogError::InvalidRequest),
+    }
+}
+
+/// Filename text is trimmed to Unicode whitespace boundaries, then folded with
+/// the same rule as `items.name_fold`. Controls are rejected on the raw value
+/// first: trimming must not turn a control-edged or control-only filter into a
+/// valid one, or into an absent one next to a folder pattern. A blank field
+/// means "no filename filter", so `""` beside a valid pattern stays valid.
+fn parse_search_text(value: Option<&Value>) -> Result<Option<String>, CatalogError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            if raw.chars().any(char::is_control) {
+                return Err(CatalogError::InvalidRequest);
+            }
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            if trimmed.chars().count() > 128 {
+                return Err(CatalogError::InvalidRequest);
+            }
+            Ok(Some(fold::fold(trimmed)))
+        }
+        Some(_) => Err(CatalogError::InvalidRequest),
+    }
+}
+
+/// A folder pattern is validated and folded as supplied. Spaces are literal, so
+/// nothing is trimmed here; only `*` carries meaning.
+fn parse_folder_pattern(value: Option<&Value>) -> Result<Option<String>, CatalogError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => pattern::validate(raw).map(Some),
+        Some(_) => Err(CatalogError::InvalidRequest),
+    }
+}
+
+/// Search cursors have their own, larger bound; the v1 list bound is unchanged.
+fn parse_search_cursor(value: Option<&Value>) -> Result<Option<String>, CatalogError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            if raw.is_empty() || raw.len() > MAX_SEARCH_CURSOR_LEN || !raw.is_ascii() {
                 return Err(CatalogError::InvalidRequest);
             }
             Ok(Some(raw.clone()))

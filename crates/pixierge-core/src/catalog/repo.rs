@@ -7,13 +7,15 @@
 use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 
 use super::error::{store_error_from_sql, CatalogError, OverlapRelation};
 use super::fold;
 use super::new_id;
+use super::pattern;
 use super::payload::{
-    EnsureSource, FolderSummary, ItemSummary, LastScanRef, LastScanSummary, ListFolders, ListItems,
-    RootSummary, SourceState, SourceView,
+    EnsureSource, FolderSummary, FolderTrailSegment, ItemSummary, LastScanRef, LastScanSummary,
+    ListFolders, ListItems, RootSummary, SearchItems, SourceState, SourceView,
 };
 use super::probe::{self, Probe, RootProbe};
 use super::timefmt;
@@ -24,6 +26,25 @@ pub const MAX_LIMIT: u32 = 500;
 pub const MAX_CURSOR_LEN: usize = 512;
 
 const CURSOR_VERSION: u8 = 1;
+
+/// A search cursor carries the query it belongs to, so a token from one query,
+/// folder or revision can never be replayed against another result set. It is
+/// larger than a list cursor because it names both filters.
+pub const MAX_SEARCH_CURSOR_LEN: usize = 8192;
+const SEARCH_CURSOR_VERSION: u8 = 2;
+
+/// The v2 cursor body. `filename_text` and `folder_pattern` are the canonical
+/// folded values the page was produced with; absent filters stay `null`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchCursorBody {
+    v: u8,
+    revision: i64,
+    folder_id: String,
+    filename_text: Option<String>,
+    folder_pattern: Option<String>,
+    uuid: String,
+}
 
 /// A cursor is opaque to clients and compact by design: it names only the
 /// revision and the UUID of the last row. The sort key is read back from that
@@ -544,6 +565,50 @@ fn decode_cursor(raw: &str, revision: i64) -> Result<CursorBody, CatalogError> {
     Ok(cursor)
 }
 
+fn encode_search_cursor(
+    revision: i64,
+    folder_uuid: &str,
+    filename_text: Option<&str>,
+    folder_pattern: Option<&str>,
+    item_uuid: &str,
+) -> String {
+    let body = SearchCursorBody {
+        v: SEARCH_CURSOR_VERSION,
+        revision,
+        folder_id: folder_uuid.to_owned(),
+        filename_text: filename_text.map(str::to_owned),
+        folder_pattern: folder_pattern.map(str::to_owned),
+        uuid: item_uuid.to_owned(),
+    };
+    let bytes = serde_json::to_vec(&body).expect("search cursor body serialises");
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Decode a v2 search cursor. A body that is not a well-formed v2 token is a
+/// bad request; a token that decodes but cannot name this revision is stale.
+/// Its folder and filter binding is checked by [`search_items`], where the
+/// request's values are known.
+fn decode_search_cursor(raw: &str, revision: i64) -> Result<SearchCursorBody, CatalogError> {
+    if raw.is_empty() || raw.len() > MAX_SEARCH_CURSOR_LEN || !raw.is_ascii() {
+        return Err(CatalogError::InvalidRequest);
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(raw)
+        .map_err(|_| CatalogError::InvalidRequest)?;
+    let cursor: SearchCursorBody =
+        serde_json::from_slice(&bytes).map_err(|_| CatalogError::InvalidRequest)?;
+    if cursor.v != SEARCH_CURSOR_VERSION
+        || uuid::Uuid::parse_str(&cursor.uuid).is_err()
+        || uuid::Uuid::parse_str(&cursor.folder_id).is_err()
+    {
+        return Err(CatalogError::InvalidRequest);
+    }
+    if cursor.revision != revision {
+        return Err(CatalogError::StaleCursor);
+    }
+    Ok(cursor)
+}
+
 /// What a scan needs from one registered source. Kept small on purpose: the
 /// scanner never loads a whole source's rows, only the identity it must verify.
 #[derive(Debug, Clone)]
@@ -867,6 +932,341 @@ pub fn list_items(
         next_cursor,
         total_items,
         revision: source,
+    })
+}
+
+/// One folder inside the selected search scope. Shared with the performance
+/// harness so its EXPLAIN bindings come from the same eligibility computation
+/// the shipped query uses.
+pub(crate) struct ScopeFolder {
+    id: i64,
+    parent_id: Option<i64>,
+    path_fold: String,
+}
+
+/// Every folder of the selected subtree, ordered by depth so a parent always
+/// precedes its children. Shared with the performance harness so the measured
+/// statement is the shipped one.
+pub(crate) const SCOPE_SQL: &str =
+    "WITH RECURSIVE subtree(id, parent_id, relative_path, depth) AS ( \
+         SELECT id, parent_id, relative_path, depth FROM folders \
+         WHERE id = ?1 AND source_id = ?2 \
+         UNION ALL \
+         SELECT c.id, c.parent_id, c.relative_path, c.depth \
+         FROM folders c JOIN subtree s ON c.parent_id = s.id \
+         WHERE c.source_id = ?2 AND c.depth = s.depth + 1 \
+     ) SELECT id, parent_id, relative_path FROM subtree ORDER BY depth, id";
+
+/// Exact first-page count. Same predicates as `SEARCH_PAGE_SQL`.
+pub(crate) const SEARCH_COUNT_SQL: &str = "SELECT count(*) FROM items i \
+     WHERE i.source_id = ?1 \
+       AND i.folder_id IN (SELECT value FROM json_each(?2)) \
+       AND (?3 IS NULL OR instr(i.name_fold, ?3) > 0)";
+
+/// Cursor anchor check: the row must still exist in this scope and still match
+/// the query before its sort key may be used.
+pub(crate) const SEARCH_ANCHOR_SQL: &str = "SELECT i.name_fold, i.id FROM items i \
+     WHERE i.uuid = ?1 AND i.source_id = ?2 \
+       AND i.folder_id IN (SELECT value FROM json_each(?3)) \
+       AND (?4 IS NULL OR instr(i.name_fold, ?4) > 0)";
+
+/// One keyset page, `limit + 1` rows so the caller can detect a next page.
+pub(crate) const SEARCH_PAGE_SQL: &str =
+    "SELECT f.id, f.uuid, i.uuid, i.name, i.extension, i.byte_size, i.modified_ns \
+     FROM items i JOIN folders f ON f.id = i.folder_id AND f.source_id = i.source_id \
+     WHERE i.source_id = ?1 \
+       AND i.folder_id IN (SELECT value FROM json_each(?2)) \
+       AND (?3 IS NULL OR instr(i.name_fold, ?3) > 0) \
+       AND (?4 IS NULL OR i.name_fold > ?4 OR (i.name_fold = ?4 AND i.id > ?5)) \
+     ORDER BY i.name_fold, i.id \
+     LIMIT ?6";
+
+/// One trail per distinct page folder, walked upwards through stored parent
+/// links and stopped at the source root. The walk never leaves the result's
+/// source: a parent that belongs to another source ends the chain, which then
+/// fails the depth check and is reported as a damaged catalog.
+pub(crate) const SEARCH_TRAILS_SQL: &str =
+    "WITH RECURSIVE chain(origin, id, parent_id, source_id, uuid, name, depth) AS ( \
+         SELECT f.id, f.id, f.parent_id, f.source_id, f.uuid, f.name, f.depth FROM folders f \
+         WHERE f.id IN (SELECT value FROM json_each(?1)) AND f.source_id = ?2 \
+         UNION ALL \
+         SELECT c.origin, p.id, p.parent_id, p.source_id, p.uuid, p.name, p.depth \
+         FROM chain c JOIN folders p ON p.id = c.parent_id \
+         WHERE c.depth > 0 AND p.depth = c.depth - 1 AND p.source_id = c.source_id \
+     ) SELECT origin, uuid, name, depth FROM chain ORDER BY origin, depth";
+
+/// Every folder of one subtree, including the scope folder itself, ordered by
+/// depth so a parent is always visited before its children. The same source and
+/// depth guards `list_folders` uses keep cross-source or depth-discontinuous
+/// rows out of the scope. `pub(crate)` so the benchmark resolves scope exactly
+/// as the command does.
+pub(crate) fn scope_folders(
+    conn: &Connection,
+    source_id: i64,
+    scope_id: i64,
+) -> Result<Vec<ScopeFolder>, CatalogError> {
+    let mut statement = conn.prepare(SCOPE_SQL).map_err(sql_error)?;
+    let rows = statement
+        .query_map(params![scope_id, source_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(sql_error)?;
+    let mut folders = Vec::new();
+    for row in rows {
+        let (id, parent_id, relative_path) = row.map_err(sql_error)?;
+        folders.push(ScopeFolder {
+            id,
+            parent_id,
+            path_fold: fold::fold(&relative_path),
+        });
+    }
+    Ok(folders)
+}
+
+/// The distinct folder ids a search may return items from. Without a pattern
+/// the whole subtree is eligible. With one, a matched folder contributes itself
+/// and its descendants; the expansion walks stored parent links rather than
+/// comparing paths, so a case-variant sibling that folds to the same text is
+/// only included when the pattern matches it too. `pub(crate)` so the benchmark
+/// binds the same narrowed id list the command computes.
+pub(crate) fn eligible_folder_ids(scope: &[ScopeFolder], folder_pattern: Option<&str>) -> Vec<i64> {
+    let Some(pattern) = folder_pattern else {
+        return scope.iter().map(|folder| folder.id).collect();
+    };
+    let mut eligible: HashSet<i64> = scope
+        .iter()
+        .filter(|folder| pattern::matches(&folder.path_fold, pattern))
+        .map(|folder| folder.id)
+        .collect();
+    // `scope` is ordered by depth, so a parent's eligibility is final before
+    // its children are inspected.
+    for folder in scope {
+        if let Some(parent_id) = folder.parent_id {
+            if eligible.contains(&parent_id) {
+                eligible.insert(folder.id);
+            }
+        }
+    }
+    scope
+        .iter()
+        .filter(|folder| eligible.contains(&folder.id))
+        .map(|folder| folder.id)
+        .collect()
+}
+
+/// Read one trail per distinct result folder, from the source root through the
+/// folder itself. The ancestor walk stays inside `source_id`; a chain that does
+/// not reach depth 0 is a damaged catalog, not a caller error, and is reported
+/// as `STORE_CORRUPT` rather than a breadcrumb ending at another source's root.
+fn folder_trails(
+    conn: &Connection,
+    source_id: i64,
+    folder_ids: &[i64],
+    folder_uuids: &BTreeMap<i64, String>,
+) -> Result<BTreeMap<String, Vec<FolderTrailSegment>>, CatalogError> {
+    let mut trails = BTreeMap::new();
+    if folder_ids.is_empty() {
+        return Ok(trails);
+    }
+    let ids_json = serde_json::to_string(folder_ids).expect("folder id list serialises");
+    let mut statement = conn.prepare(SEARCH_TRAILS_SQL).map_err(sql_error)?;
+    let rows = statement
+        .query_map(params![&ids_json, source_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(sql_error)?;
+    let mut grouped: BTreeMap<i64, Vec<(i64, String, String)>> = BTreeMap::new();
+    for row in rows {
+        let (origin, uuid, name, depth) = row.map_err(sql_error)?;
+        grouped.entry(origin).or_default().push((depth, uuid, name));
+    }
+    for (origin, segments) in grouped {
+        let origin_uuid =
+            folder_uuids
+                .get(&origin)
+                .cloned()
+                .ok_or_else(|| CatalogError::StoreCorrupt {
+                    detail: "a result folder is missing from its own trail".to_owned(),
+                })?;
+        // Depths must run 0..=n: the trail starts at the source root and ends at
+        // the result folder, with no gap in between.
+        let complete = segments
+            .iter()
+            .enumerate()
+            .all(|(index, (depth, _, _))| *depth == index as i64);
+        if !complete {
+            return Err(CatalogError::StoreCorrupt {
+                detail: "a folder trail does not reach the source root".to_owned(),
+            });
+        }
+        trails.insert(
+            origin_uuid,
+            segments
+                .into_iter()
+                .map(|(_, id, name)| FolderTrailSegment { id, name })
+                .collect(),
+        );
+    }
+    Ok(trails)
+}
+
+/// One page of filename search results inside a subtree. `filename_text` and
+/// `folder_pattern` are already canonical (trimmed, folded, validated); at
+/// least one is present. Scope, count and page share one eligibility set, so
+/// `total_matches` and the paged rows cannot describe different result sets.
+pub fn search_items(
+    conn: &Connection,
+    folder_uuid: &str,
+    filename_text: Option<&str>,
+    folder_pattern: Option<&str>,
+    limit: u32,
+    cursor: Option<&str>,
+) -> Result<SearchItems, CatalogError> {
+    if filename_text.is_none() && folder_pattern.is_none() {
+        return Err(CatalogError::InvalidRequest);
+    }
+    let folder = load_folder_by_uuid(conn, folder_uuid)?.ok_or(CatalogError::SourceNotFound)?;
+    let revision: i64 = conn
+        .query_row(
+            "SELECT revision FROM sources WHERE id = ?1",
+            [folder.source_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .ok_or(CatalogError::SourceNotFound)?;
+
+    let scope = scope_folders(conn, folder.source_id, folder.id)?;
+    let eligible = eligible_folder_ids(&scope, folder_pattern);
+    let ids_json = serde_json::to_string(&eligible).expect("folder id list serialises");
+
+    let cursor = match cursor {
+        Some(raw) => Some(decode_search_cursor(raw, revision)?),
+        None => None,
+    };
+    if let Some(cursor) = &cursor {
+        // A cursor belongs to exactly one folder, query and source revision.
+        if cursor.folder_id != folder.uuid
+            || cursor.filename_text.as_deref() != filename_text
+            || cursor.folder_pattern.as_deref() != folder_pattern
+        {
+            return Err(CatalogError::StaleCursor);
+        }
+    }
+
+    // Resolve both parts of the sort key from the anchored row, inside the
+    // requested scope and matching the current query. A token whose row has
+    // been deleted, moved out of scope or no longer matches cannot skip rows.
+    let (cursor_name, cursor_id) = match &cursor {
+        Some(cursor) => {
+            let anchor = conn
+                .query_row(
+                    SEARCH_ANCHOR_SQL,
+                    params![cursor.uuid, folder.source_id, &ids_json, filename_text],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()
+                .map_err(sql_error)?
+                .ok_or(CatalogError::StaleCursor)?;
+            (Some(anchor.0), Some(anchor.1))
+        }
+        None => (None, None),
+    };
+
+    // Exact count on the first page only; a cursor page reuses the total the
+    // caller already holds for this revision.
+    let total_matches = match cursor {
+        None => Some(
+            conn.query_row(
+                SEARCH_COUNT_SQL,
+                params![folder.source_id, &ids_json, filename_text],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(sql_error)?,
+        ),
+        Some(_) => None,
+    };
+
+    let mut statement = conn.prepare(SEARCH_PAGE_SQL).map_err(sql_error)?;
+    let rows = statement
+        .query_map(
+            params![
+                folder.source_id,
+                &ids_json,
+                filename_text,
+                cursor_name,
+                cursor_id,
+                i64::from(limit) + 1
+            ],
+            |row| {
+                let folder_id: i64 = row.get(0)?;
+                let folder_uuid: String = row.get(1)?;
+                Ok((
+                    folder_id,
+                    folder_uuid.clone(),
+                    ItemSummary {
+                        id: row.get(2)?,
+                        folder_id: folder_uuid,
+                        name: row.get(3)?,
+                        extension: row.get(4)?,
+                        byte_size: row.get(5)?,
+                        modified_at: timefmt::format_unix_nanos(row.get(6)?),
+                    },
+                ))
+            },
+        )
+        .map_err(sql_error)?;
+
+    let mut items = Vec::new();
+    let mut next_cursor = None;
+    let mut folder_uuids: BTreeMap<i64, String> = BTreeMap::new();
+    let mut row_count = 0usize;
+    for row in rows {
+        let (folder_id, folder_uuid, summary) = row.map_err(sql_error)?;
+        row_count += 1;
+        if row_count > limit as usize {
+            break;
+        }
+        folder_uuids.insert(folder_id, folder_uuid);
+        if row_count == limit as usize {
+            // The sentinel row proves there is a further match; the cursor names
+            // the last returned row, not the sentinel.
+            next_cursor = Some(encode_search_cursor(
+                revision,
+                &folder.uuid,
+                filename_text,
+                folder_pattern,
+                &summary.id,
+            ));
+        }
+        items.push(summary);
+    }
+    // A page shorter than the limit has no further row: drop the cursor the
+    // boundary check may have produced.
+    let has_more = row_count > limit as usize;
+    if !has_more {
+        next_cursor = None;
+    }
+
+    let mut folder_ids: Vec<i64> = folder_uuids.keys().copied().collect();
+    folder_ids.sort_unstable();
+    let folder_trails = folder_trails(conn, folder.source_id, &folder_ids, &folder_uuids)?;
+
+    Ok(SearchItems {
+        items,
+        next_cursor,
+        total_matches,
+        folder_trails,
+        revision,
     })
 }
 

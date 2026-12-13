@@ -164,6 +164,33 @@ pub struct ListItems {
     pub revision: i64,
 }
 
+/// One breadcrumb segment: the folder's durable id and display name. Segments
+/// run from the source root through the result folder, inclusive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderTrailSegment {
+    pub id: String,
+    pub name: String,
+}
+
+/// One page of filename search results inside a selected subtree.
+///
+/// `folder_trails` holds exactly one complete trail for each distinct result
+/// folder on this page, keyed by that folder's id; an empty page carries an
+/// empty map. `total_matches` is the exact count at the page's revision and is
+/// present on the first page only — cursor pages omit the field rather than
+/// repeat or approximate it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchItems {
+    pub items: Vec<ItemSummary>,
+    pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_matches: Option<i64>,
+    pub folder_trails: std::collections::BTreeMap<String, Vec<FolderTrailSegment>>,
+    pub revision: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceState {
