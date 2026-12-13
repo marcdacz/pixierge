@@ -12,6 +12,9 @@ import { Button } from "@pixierge/ui";
 export function FolderSwitcher({
   folders,
   initialExpandedIds,
+  homeId,
+  expandedFolders,
+  onExpandedChange,
   selected,
   name,
   count,
@@ -24,6 +27,10 @@ export function FolderSwitcher({
 }: {
   folders: MediaFolder[];
   initialExpandedIds?: string[];
+  /** The catalog root this surface returns to; empty until it is resolved. */
+  homeId?: string;
+  expandedFolders?: Set<string>;
+  onExpandedChange?: (next: Set<string>) => void;
   selected: string;
   name: string;
   count: number;
@@ -75,7 +82,9 @@ export function FolderSwitcher({
             <span className="folder-switch-name">{name}</span>
             <ChevronDown size={18} />
           </strong>
-          <small>{count.toLocaleString()} items</small>
+          <small>
+            {count.toLocaleString()} {count === 1 ? "item" : "items"}
+          </small>
         </span>
       </button>
       {open && (
@@ -83,8 +92,12 @@ export function FolderSwitcher({
           <div className="folder-switch-heading">
             <Button
               variant="ghost"
+              disabled={!homeId}
               onClick={() => {
-                onSelect("field");
+                // The switcher's home action names the same resolved catalog
+                // root the brand link uses; the retired fixture id is gone.
+                if (!homeId) return;
+                onSelect(homeId);
                 setOpen(false);
                 trigger.current?.focus();
               }}
@@ -106,6 +119,8 @@ export function FolderSwitcher({
           </div>
           <FolderTree
             initialExpandedIds={initialExpandedIds}
+            expanded={expandedFolders}
+            onExpandedChange={onExpandedChange}
             folders={folders}
             selected={selected}
             label="Choose folder"

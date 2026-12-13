@@ -97,10 +97,14 @@ type Host = {
   itemsDefer?: Record<string, Promise<void>>;
   /** Thrown instead of an item page for the named folder. */
   itemsError?: Record<string, ErrorEnvelope>;
+  /** Thrown after the gate releases: a late rejection for the same folder. */
+  itemsReject?: Record<string, ErrorEnvelope>;
   /** Thrown instead of a child page for the named parent folder. */
   foldersError?: Record<string, ErrorEnvelope>;
   /** Resolve to release a parent's pending child page (stale-response tests). */
   foldersDefer?: Record<string, Promise<void>>;
+  /** Thrown after the gate releases: a late rejection for the same parent. */
+  foldersReject?: Record<string, ErrorEnvelope>;
   items: ItemSummary[];
   add?: AddLibraryPayload;
   addError?: ErrorEnvelope;
@@ -155,6 +159,8 @@ function harness(initial: Host) {
           if (parentId) {
             const gate = data.foldersDefer?.[parentId];
             if (gate) await gate;
+            const late = data.foldersReject?.[parentId];
+            if (late) throw late;
           }
           return {
             folders:
@@ -170,6 +176,9 @@ function harness(initial: Host) {
           }
           if (args?.folderId && data.itemsDefer?.[String(args.folderId)]) {
             await data.itemsDefer[String(args.folderId)];
+          }
+          if (args?.folderId && data.itemsReject?.[String(args.folderId)]) {
+            throw data.itemsReject[String(args.folderId)];
           }
           return {
             items: data.items.filter(
@@ -1618,6 +1627,274 @@ describe("operation-local recovery", () => {
   });
 });
 
+describe("folder recovery ownership", () => {
+  const SOURCE = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5ea1";
+  const ROOT = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5ea4";
+  const BRANCH = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5ea2";
+  const LEAF = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5ea3";
+  const BRANCH_B = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5ea5";
+  const child = (
+    id: string,
+    parentId: string,
+    overrides: Partial<FolderSummary> = {},
+  ): FolderSummary => ({
+    id,
+    parentId,
+    name: id.slice(-3),
+    relativePath: id.slice(-3),
+    depth: 1,
+    childFolderCount: 0,
+    itemCount: 1,
+    descendantItemCount: 1,
+    ...overrides,
+  });
+  const host = (overrides: Partial<Host> = {}) =>
+    harness({
+      status: {
+        status: "ok",
+        store: { state: "ready", schemaVersion: 1 },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [
+          {
+            sourceId: SOURCE,
+            displayName: "Library",
+            rootFolderId: ROOT,
+            availability: "available",
+            scanState: "completed",
+            revision: 1,
+            folderCount: 2,
+            itemCount: 2,
+            lastScan: null,
+          },
+        ],
+      },
+      folders: [
+        child(BRANCH, ROOT, { childFolderCount: 1 }),
+        child(BRANCH_B, ROOT),
+      ],
+      children: { [BRANCH]: [child(LEAF, BRANCH)] },
+      items: [item("r1", ROOT), item("l1", LEAF)],
+      ...overrides,
+    });
+
+  it("does not let a late child-page failure replace a newer folder's recovery", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const harnessHost = host({
+      foldersDefer: { [BRANCH]: gate },
+      foldersReject: {
+        [BRANCH]: {
+          code: "CATALOG_IO_ERROR",
+          message: "The older branch failed.",
+          retryable: true,
+        },
+      },
+      itemsError: {
+        [BRANCH_B]: {
+          code: "CATALOG_IO_ERROR",
+          message: "This folder could not be read.",
+          retryable: true,
+        },
+      },
+    });
+    const { result } = renderHook(() =>
+      useCatalogSession(true, harnessHost.bridge),
+    );
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.expandFolder(BRANCH);
+    });
+    // The user moves on while that child page is in flight.
+    await act(() => result.current.selectFolder(BRANCH_B));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: BRANCH_B,
+      message: "This folder could not be read.",
+    });
+    release();
+    await act(async () => {
+      await pending;
+    });
+    // The older read's failure must not take the banner from the newer scope.
+    expect(result.current.recovery).toMatchObject({
+      folderId: BRANCH_B,
+      message: "This folder could not be read.",
+    });
+  });
+
+  it("does not let an unrelated child page clear the current folder's recovery", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const harnessHost = host({
+      foldersDefer: { [BRANCH]: gate },
+      itemsError: {
+        [BRANCH_B]: {
+          code: "CATALOG_IO_ERROR",
+          message: "This folder could not be read.",
+          retryable: true,
+        },
+      },
+    });
+    const { result } = renderHook(() =>
+      useCatalogSession(true, harnessHost.bridge),
+    );
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.expandFolder(BRANCH);
+    });
+    await act(() => result.current.selectFolder(BRANCH_B));
+    expect(result.current.recovery?.folderId).toBe(BRANCH_B);
+    release();
+    await act(async () => {
+      await pending;
+    });
+    expect(result.current.recovery?.folderId).toBe(BRANCH_B);
+    // The rows the successful read returned are still applied.
+    expect(result.current.library.folders.map((entry) => entry.id)).toContain(
+      LEAF,
+    );
+  });
+
+  it("clears the banner when the failed folder itself finally loads", async () => {
+    const harnessHost = host({
+      itemsError: {
+        [BRANCH_B]: {
+          code: "CATALOG_IO_ERROR",
+          message: "This folder could not be read.",
+          retryable: true,
+        },
+      },
+    });
+    const { result } = renderHook(() =>
+      useCatalogSession(true, harnessHost.bridge),
+    );
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    await act(() => result.current.selectFolder(BRANCH_B));
+    expect(result.current.recovery?.folderId).toBe(BRANCH_B);
+    harnessHost.update({ itemsError: {} });
+    await act(() => result.current.retryRecovery());
+    expect(result.current.recovery).toBeNull();
+    expect(result.current.selected).toBe(BRANCH_B);
+  });
+
+  it("keeps the item-read error when the same folder's older child page succeeds", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const harnessHost = host({
+      foldersDefer: { [BRANCH]: gate },
+      children: { [BRANCH]: [child(LEAF, BRANCH)] },
+      items: [item("r1", ROOT), item("b1", BRANCH), item("l1", LEAF)],
+      itemsError: {
+        [BRANCH]: {
+          code: "CATALOG_IO_ERROR",
+          message: "This folder could not be read.",
+          retryable: true,
+        },
+      },
+    });
+    const { result } = renderHook(() =>
+      useCatalogSession(true, harnessHost.bridge),
+    );
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.expandFolder(BRANCH);
+    });
+    // The user selects the same folder while its child page is still pending;
+    // the item read fails and owns the banner.
+    await act(() => result.current.selectFolder(BRANCH));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: BRANCH,
+      read: "items",
+      message: "This folder could not be read.",
+    });
+    release();
+    await act(async () => {
+      await pending;
+    });
+    // The older child page answers successfully, but it is not the failed
+    // read: the item error stays until that read is retried.
+    expect(result.current.recovery).toMatchObject({
+      folderId: BRANCH,
+      read: "items",
+      message: "This folder could not be read.",
+    });
+    harnessHost.update({ itemsError: {} });
+    // "Try again" retries the item read, not the child page.
+    await act(() => result.current.retryRecovery());
+    expect(result.current.recovery).toBeNull();
+    expect(result.current.selected).toBe(BRANCH);
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "b1",
+    ]);
+  });
+
+  it("keeps a scan banner when a stale folder read answers afterwards", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const harnessHost = host({
+      foldersDefer: { [BRANCH]: gate },
+      foldersReject: {
+        [BRANCH]: {
+          code: "CATALOG_IO_ERROR",
+          message: "The older branch failed.",
+          retryable: true,
+        },
+      },
+    });
+    const { result } = renderHook(() =>
+      useCatalogSession(true, harnessHost.bridge),
+    );
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.expandFolder(BRANCH);
+    });
+    await act(() => result.current.retryImport());
+    act(() =>
+      harnessHost.emit(
+        "scan:finished",
+        envelope(2, SOURCE, {
+          outcome: {
+            state: "completed",
+            jobId: "job-1",
+            sourceId: SOURCE,
+            runId: "run-1",
+            foldersSeen: 0,
+            itemsSeen: 2,
+            itemsAdded: 2,
+            skipped: 0,
+            batchesCommitted: 1,
+            partialReasons: [],
+            revision: 2,
+            startedAt: "",
+            finishedAt: "",
+            diagnostics: {},
+          },
+        }),
+      ),
+    );
+    release();
+    await act(async () => {
+      await pending;
+    });
+    // No banner is raised by the superseded read; the completed import stands.
+    expect(result.current.recovery).toBeNull();
+    expect(result.current.scan?.state).toBe("completed");
+  });
+});
+
 describe("focused review follow-ups", () => {
   const statusWith = (
     state: string,
@@ -1742,6 +2019,174 @@ describe("focused review follow-ups", () => {
     expect(result.current.scan?.jobId).toBe("job-new");
     expect(result.current.scan?.state).toBe("running");
     expect(result.current.recovery).not.toBeNull();
+  });
+
+  it("does not publish a late refresh over a newer folder selection", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const host = harness({
+      status: {
+        status: "ok",
+        store: { state: "ready", schemaVersion: 1 },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [root("a")],
+      },
+      folders: [folder("folder-x", "root-a")],
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    // Park the refresh on the item read for the folder that is current now.
+    host.update({ itemsDefer: { "root-a": gate } });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() =>
+      host.emit(
+        "scan:finished",
+        envelope(
+          2,
+          "source-a",
+          {
+            outcome: {
+              state: "completed",
+              jobId: "job-a",
+              sourceId: "source-a",
+              runId: "run-1",
+              foldersSeen: 0,
+              itemsSeen: 2,
+              itemsAdded: 2,
+              skipped: 0,
+              batchesCommitted: 1,
+              partialReasons: [],
+              revision: 2,
+              startedAt: "",
+              finishedAt: "",
+              diagnostics: {},
+            },
+          },
+          "job-a",
+        ),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        host.calls.filter(
+          (call) =>
+            call.command === "list_items" && call.args?.folderId === "root-a",
+        ),
+      ).toHaveLength(2),
+    );
+    await act(() => result.current.selectFolder("folder-x"));
+    expect(result.current.selected).toBe("folder-x");
+    release();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The stale refresh must not put the root's rows under the newer scope.
+    expect(result.current.selected).toBe("folder-x");
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "x1",
+    ]);
+  });
+
+  it("does not let a late refresh failure replace a newer folder error", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const host = harness({
+      status: {
+        status: "ok",
+        store: { state: "ready", schemaVersion: 1 },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [root("a")],
+      },
+      folders: [folder("folder-x", "root-a")],
+      items: [item("a1", "root-a")],
+      itemsError: {
+        "folder-x": {
+          code: "CATALOG_IO_ERROR",
+          message: "This folder could not be read.",
+          retryable: true,
+        },
+      },
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    // Park the refresh on the root page so the folder error lands first.
+    host.update({ foldersDeferRoot: { "source-a": gate } });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() =>
+      host.emit(
+        "scan:finished",
+        envelope(
+          2,
+          "source-a",
+          {
+            outcome: {
+              state: "completed",
+              jobId: "job-a",
+              sourceId: "source-a",
+              runId: "run-1",
+              foldersSeen: 0,
+              itemsSeen: 1,
+              itemsAdded: 1,
+              skipped: 0,
+              batchesCommitted: 1,
+              partialReasons: [],
+              revision: 2,
+              startedAt: "",
+              finishedAt: "",
+              diagnostics: {},
+            },
+          },
+          "job-a",
+        ),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        host.calls.filter(
+          (call) =>
+            call.command === "list_folders" &&
+            call.args?.parentId === null &&
+            call.args?.sourceId === "source-a",
+        ),
+      ).toHaveLength(2),
+    );
+    await act(() => result.current.selectFolder("folder-x"));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+      message: "This folder could not be read.",
+    });
+    // The refresh now fails its own read; it is stale, so the newer folder
+    // error stays.
+    host.update({
+      itemsError: {
+        "root-a": {
+          code: "CATALOG_IO_ERROR",
+          message: "The library could not be refreshed.",
+          retryable: true,
+        },
+      },
+    });
+    release();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+      message: "This folder could not be read.",
+    });
   });
 
   it("loads the last of two reverse-resolving root switches", async () => {
@@ -2488,5 +2933,830 @@ describe("unfinalised flag lifetime", () => {
     expect(result.current.root?.sourceId).toBe("source-c");
     expect(result.current.phase).toBe("ready");
     expect(localStorage.getItem(LAST_LIBRARY_KEY)).toBe("source-c");
+  });
+});
+
+describe("selection owning the grid before a terminal refresh", () => {
+  const completed = (jobId = "job-a") =>
+    envelope(
+      2,
+      "source-a",
+      {
+        outcome: {
+          state: "completed",
+          jobId,
+          sourceId: "source-a",
+          runId: "run-1",
+          foldersSeen: 0,
+          itemsSeen: 2,
+          itemsAdded: 2,
+          skipped: 0,
+          batchesCommitted: 1,
+          partialReasons: [],
+          revision: 2,
+          startedAt: "",
+          finishedAt: "",
+          diagnostics: {},
+        },
+      },
+      jobId,
+    );
+  const okStatus = (): CatalogStatusPayload => ({
+    status: "ok",
+    store: { state: "ready", schemaVersion: 1 },
+    capabilities: { fileActions: false, multipleRoots: true },
+    roots: [root("a")],
+  });
+
+  it("keeps the refresh pending and reads the folder that settles", async () => {
+    let releaseSelection!: () => void;
+    const selectionGate = new Promise<void>((resolve) => {
+      releaseSelection = resolve;
+    });
+    let releaseChildren!: () => void;
+    const childrenGate = new Promise<void>((resolve) => {
+      releaseChildren = resolve;
+    });
+    let releaseStatus!: () => void;
+    const statusGate = new Promise<void>((resolve) => {
+      releaseStatus = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    // The selection parks on its item read and then on its child page; the
+    // refresh's status read waits behind the selection it can still see.
+    host.update({
+      itemsDefer: { "folder-x": selectionGate },
+      foldersDefer: { "folder-x": childrenGate },
+      statusDeferQueue: [statusGate],
+    });
+    const selection = result.current.selectFolder("folder-x");
+    await waitFor(() => expect(itemReads("folder-x")).toBe(1));
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The completion is queued, not read, while the selection owns the grid.
+    expect(statusCalls()).toBe(1);
+    releaseSelection();
+    await waitFor(() => expect(result.current.selected).toBe("folder-x"));
+    // The grid landed before the import's committed rows reached the client.
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "x1",
+    ]);
+    expect(result.current.totalItems).toBe(2);
+    host.update({
+      items: [
+        item("a1", "root-a"),
+        item("x2", "folder-x"),
+        item("x3", "folder-x"),
+      ],
+    });
+    // The child page settles; the queued refresh now reads the settled folder.
+    releaseChildren();
+    await act(async () => {
+      await selection;
+    });
+    await waitFor(() => expect(statusCalls()).toBe(2));
+    releaseStatus();
+    await waitFor(() =>
+      expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+        "x2",
+        "x3",
+      ]),
+    );
+    expect(result.current.totalItems).toBe(3);
+    expect(result.current.selected).toBe("folder-x");
+    // The folder the user was leaving is never re-read.
+    expect(itemReads("root-a")).toBe(1);
+    expect(itemReads("folder-x")).toBe(2);
+    expect(result.current.recovery).toBeNull();
+  });
+
+  it("keeps the failed folder's Retry when the queued refresh rejects", async () => {
+    let releaseSelection!: () => void;
+    const selectionGate = new Promise<void>((resolve) => {
+      releaseSelection = resolve;
+    });
+    let releaseStatus!: () => void;
+    const statusGate = new Promise<void>((resolve) => {
+      releaseStatus = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    // The selection parks on its item read, then rejects when it is released.
+    host.update({
+      itemsDefer: { "folder-x": selectionGate },
+      itemsReject: {
+        "folder-x": {
+          code: "CATALOG_IO_ERROR",
+          message: "The folder could not be read.",
+          retryable: true,
+        },
+      },
+      statusDeferQueue: [statusGate],
+      statusErrorQueue: [
+        {
+          code: "CATALOG_IO_ERROR",
+          message: "The library could not be re-read.",
+          retryable: true,
+        },
+      ],
+    });
+    const selection = result.current.selectFolder("folder-x");
+    await waitFor(() => expect(itemReads("folder-x")).toBe(1));
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(statusCalls()).toBe(1);
+    // The read fails: the folder's own recovery offers Retry for that folder.
+    releaseSelection();
+    await act(async () => {
+      await selection;
+    });
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+    });
+    expect(result.current.selected).toBe("root-a");
+    // The queued refresh rejects from behind that selection: its background
+    // failure must not replace the folder's Retry.
+    await waitFor(() => expect(statusCalls()).toBe(2));
+    releaseStatus();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+    });
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "a1",
+    ]);
+    // Retry still reissues the folder's item read.
+    host.update({
+      itemsReject: {},
+      statusDeferQueue: [],
+      statusErrorQueue: [],
+    });
+    const reads = itemReads("folder-x");
+    await act(() => result.current.retryRecovery());
+    expect(itemReads("folder-x")).toBe(reads + 1);
+    expect(result.current.selected).toBe("folder-x");
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "x1",
+    ]);
+    expect(result.current.recovery).toBeNull();
+  });
+
+  it("refreshes only the folder the last rapid selection settles on", async () => {
+    let releaseSelection!: () => void;
+    const selectionGate = new Promise<void>((resolve) => {
+      releaseSelection = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a"), folder("folder-y", "root-a")],
+      children: { "folder-x": [], "folder-y": [] },
+      items: [
+        item("a1", "root-a"),
+        item("x1", "folder-x"),
+        item("y1", "folder-y"),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    host.update({ itemsDefer: { "folder-x": selectionGate } });
+    const pending = result.current.selectFolder("folder-x");
+    await waitFor(() => expect(itemReads("folder-x")).toBe(1));
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(statusCalls()).toBe(1);
+    // A second click supersedes the first before it settles.
+    await act(() => result.current.selectFolder("folder-y"));
+    expect(result.current.selected).toBe("folder-y");
+    // The queued completion reads the folder the last click left on screen,
+    // once, and never the one that was abandoned.
+    await waitFor(() => expect(statusCalls()).toBe(2));
+    await waitFor(() => expect(itemReads("folder-y")).toBe(2));
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "y1",
+    ]);
+    // The abandoned read answers last and publishes nothing.
+    releaseSelection();
+    await act(async () => {
+      await pending;
+    });
+    expect(result.current.selected).toBe("folder-y");
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "y1",
+    ]);
+    expect(itemReads("folder-x")).toBe(1);
+    expect(statusCalls()).toBe(2);
+  });
+
+  it("runs one refresh for repeated terminal events behind one selection", async () => {
+    let releaseSelection!: () => void;
+    const selectionGate = new Promise<void>((resolve) => {
+      releaseSelection = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    host.update({ itemsDefer: { "folder-x": selectionGate } });
+    const selection = result.current.selectFolder("folder-x");
+    await waitFor(() => expect(itemReads("folder-x")).toBe(1));
+    // Two jobs report a terminal for the same library while the selection owns
+    // the grid: the completions coalesce instead of refreshing twice.
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed("job-a")));
+    host.bridge.registry.registerStarted(started("source-a", "job-b"));
+    act(() => host.emit("scan:finished", completed("job-b")));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(statusCalls()).toBe(1);
+    releaseSelection();
+    await act(async () => {
+      await selection;
+    });
+    await waitFor(() => expect(statusCalls()).toBe(2));
+    await waitFor(() => expect(itemReads("folder-x")).toBe(2));
+    expect(statusCalls()).toBe(2);
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "x1",
+    ]);
+  });
+
+  it("reads the folder on screen when the superseding selection fails", async () => {
+    let releaseSelection!: () => void;
+    const selectionGate = new Promise<void>((resolve) => {
+      releaseSelection = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a"), folder("folder-y", "root-a")],
+      children: { "folder-x": [], "folder-y": [] },
+      items: [
+        item("a1", "root-a"),
+        item("x1", "folder-x"),
+        item("y1", "folder-y"),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    host.update({
+      itemsDefer: { "folder-x": selectionGate },
+      itemsError: {
+        "folder-y": {
+          code: "CATALOG_IO_ERROR",
+          message: "The folder could not be read.",
+          retryable: true,
+        },
+      },
+    });
+    const pending = result.current.selectFolder("folder-x");
+    await waitFor(() => expect(itemReads("folder-x")).toBe(1));
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(statusCalls()).toBe(1);
+    // A newer click fails: it cancels the pending selection and keeps its own
+    // Retry, while the root stays the folder on screen.
+    await act(() => result.current.selectFolder("folder-y"));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-y",
+      read: "items",
+    });
+    expect(result.current.selected).toBe("root-a");
+    // The queued completion reads the folder that is actually on screen.
+    await waitFor(() => expect(itemReads("root-a")).toBe(2));
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "a1",
+    ]);
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-y",
+    });
+    releaseSelection();
+    await act(async () => {
+      await pending;
+    });
+    expect(result.current.selected).toBe("root-a");
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "a1",
+    ]);
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-y",
+    });
+  });
+
+  it("keeps the newest folder remembered when an older child page answers last", async () => {
+    // Preferences are validated as catalog ids, so this case needs real ones.
+    const SOURCE = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e81";
+    const ROOT = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e84";
+    const X = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e82";
+    const Y = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e83";
+    let releaseChildren!: () => void;
+    const childrenGate = new Promise<void>((resolve) => {
+      releaseChildren = resolve;
+    });
+    const host = harness({
+      status: {
+        status: "ok",
+        store: { state: "ready", schemaVersion: 1 },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [root("a", { sourceId: SOURCE, rootFolderId: ROOT })],
+      },
+      folders: [folder(X, ROOT), folder(Y, ROOT)],
+      children: { [X]: [], [Y]: [] },
+      items: [item("x1", X), item("y1", Y)],
+    });
+    const { result, unmount } = renderHook(() =>
+      useCatalogSession(true, host.bridge),
+    );
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    // Park the first selection on its child page, after its items landed.
+    host.update({ foldersDefer: { [X]: childrenGate } });
+    const stale = result.current.selectFolder(X);
+    await waitFor(() => expect(result.current.selected).toBe(X));
+    await act(() => result.current.selectFolder(Y));
+    expect(result.current.selected).toBe(Y);
+    expect(
+      parseRememberedFolder(localStorage.getItem(LAST_FOLDER_KEY)),
+    ).toEqual({ sourceId: SOURCE, folderId: Y, ancestors: [] });
+    // The older selection's child page answers: it must not claim the
+    // preference back.
+    releaseChildren();
+    await act(async () => {
+      await stale;
+    });
+    expect(result.current.selected).toBe(Y);
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "y1",
+    ]);
+    expect(
+      parseRememberedFolder(localStorage.getItem(LAST_FOLDER_KEY)),
+    ).toEqual({ sourceId: SOURCE, folderId: Y, ancestors: [] });
+    // What is stored is what a reopen restores.
+    unmount();
+    const reopened = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(reopened.result.current.phase).toBe("ready"));
+    expect(reopened.result.current.selected).toBe(Y);
+    expect(
+      reopened.result.current.library.items.map((entry) => entry.id),
+    ).toEqual(["y1"]);
+  });
+});
+
+describe("completion retained across a same-source handoff", () => {
+  const completed = (jobId = "job-a") =>
+    envelope(
+      2,
+      "source-a",
+      {
+        outcome: {
+          state: "completed",
+          jobId,
+          sourceId: "source-a",
+          runId: "run-1",
+          foldersSeen: 0,
+          itemsSeen: 2,
+          itemsAdded: 2,
+          skipped: 0,
+          batchesCommitted: 1,
+          partialReasons: [],
+          revision: 2,
+          startedAt: "",
+          finishedAt: "",
+          diagnostics: {},
+        },
+      },
+      jobId,
+    );
+  const okStatus = (): CatalogStatusPayload => ({
+    status: "ok",
+    store: { state: "ready", schemaVersion: 1 },
+    capabilities: { fileActions: false, multipleRoots: true },
+    roots: [root("a")],
+  });
+  const ioError = (message: string): ErrorEnvelope => ({
+    code: "CATALOG_IO_ERROR",
+    message,
+    retryable: true,
+  });
+
+  it("refreshes the folder on screen when the parked refresh loses to a failed selection", async () => {
+    let releaseStatus!: () => void;
+    const statusGate = new Promise<void>((resolve) => {
+      releaseStatus = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    // The completion refresh starts first and parks on its status read.
+    host.update({
+      statusDeferQueue: [statusGate],
+      itemsError: { "folder-x": ioError("The folder could not be read.") },
+    });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Bootstrap read the library once; this refresh is parked on its second.
+    expect(statusCalls()).toBe(2);
+    // A selection now fails, leaving the root on screen with its own Retry.
+    await act(() => result.current.selectFolder("folder-x"));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+    });
+    expect(result.current.selected).toBe("root-a");
+    // The import commits rows for the folder that is still on screen.
+    host.update({
+      items: [
+        item("a1", "root-a"),
+        item("a2", "root-a"),
+        item("x1", "folder-x"),
+      ],
+      itemsError: {},
+      statusDeferQueue: [],
+    });
+    releaseStatus();
+    // The completion is retained across the handoff: it re-reads the library
+    // and refreshes the folder on screen instead of dropping the new rows.
+    await waitFor(() => expect(statusCalls()).toBe(3));
+    await waitFor(() =>
+      expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+        "a1",
+        "a2",
+      ]),
+    );
+    expect(result.current.totalItems).toBe(3);
+    expect(itemReads("root-a")).toBe(2);
+    // The failed folder keeps its Retry through the completed refresh.
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+    });
+    // Retry re-issues the item read for the folder that failed, not the root.
+    host.update({ itemsError: {} });
+    const reads = itemReads("folder-x");
+    await act(() => result.current.retryRecovery());
+    expect(itemReads("folder-x")).toBe(reads + 1);
+    const retried = [...host.calls]
+      .reverse()
+      .find((call) => call.command === "list_items");
+    expect(retried?.args?.folderId).toBe("folder-x");
+    expect(result.current.selected).toBe("folder-x");
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "x1",
+    ]);
+    expect(result.current.recovery).toBeNull();
+  });
+
+  it("re-reads the settled folder when the parked refresh loses to a successful selection", async () => {
+    let releaseItems!: () => void;
+    const rootGate = new Promise<void>((resolve) => {
+      releaseItems = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    // The refresh has passed its ownership check and parks on the item read.
+    host.update({ itemsDefer: { "root-a": rootGate } });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await waitFor(() => expect(itemReads("root-a")).toBe(2));
+    // A newer selection succeeds while those rows are still in flight.
+    await act(() => result.current.selectFolder("folder-x"));
+    expect(result.current.selected).toBe("folder-x");
+    host.update({
+      items: [
+        item("a1", "root-a"),
+        item("x1", "folder-x"),
+        item("x2", "folder-x"),
+      ],
+    });
+    releaseItems();
+    // The retained completion reads the folder on screen and publishes its
+    // post-import rows; the rows read for the folder the user left are never
+    // put under the newer scope.
+    await waitFor(() => expect(statusCalls()).toBe(3));
+    await waitFor(() =>
+      expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+        "x1",
+        "x2",
+      ]),
+    );
+    expect(result.current.selected).toBe("folder-x");
+    expect(result.current.totalItems).toBe(3);
+    expect(itemReads("root-a")).toBe(2);
+    expect(itemReads("folder-x")).toBe(2);
+    expect(result.current.recovery).toBeNull();
+  });
+
+  it("retains a rejected refresh across a successful selection instead of losing it", async () => {
+    let releaseItems!: () => void;
+    const rootGate = new Promise<void>((resolve) => {
+      releaseItems = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    // The refresh's own read of the folder being left rejects after the switch.
+    host.update({
+      itemsDefer: { "root-a": rootGate },
+      itemsReject: { "root-a": ioError("The library could not be re-read.") },
+    });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await waitFor(() => expect(itemReads("root-a")).toBe(2));
+    await act(() => result.current.selectFolder("folder-x"));
+    host.update({
+      items: [
+        item("a1", "root-a"),
+        item("x1", "folder-x"),
+        item("x2", "folder-x"),
+      ],
+      itemsReject: {},
+    });
+    releaseItems();
+    // The rejected attempt is not dropped: it is retried against the folder
+    // that is active now, so the completion still lands.
+    await waitFor(() => expect(statusCalls()).toBe(3));
+    await waitFor(() =>
+      expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+        "x1",
+        "x2",
+      ]),
+    );
+    expect(result.current.selected).toBe("folder-x");
+    expect(result.current.recovery).toBeNull();
+  });
+
+  it("keeps a folder Retry that failed before the terminal arrived", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    // The folder read fails before the completion is delivered.
+    host.update({
+      itemsError: { "folder-x": ioError("The folder could not be read.") },
+    });
+    await act(() => result.current.selectFolder("folder-x"));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+    });
+    host.update({
+      items: [
+        item("a1", "root-a"),
+        item("a2", "root-a"),
+        item("x1", "folder-x"),
+      ],
+      itemsError: {},
+    });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    // The refresh publishes the committed rows, and the terminal delivery does
+    // not erase the folder's Retry on the way.
+    await waitFor(() => expect(itemReads("root-a")).toBe(2));
+    await waitFor(() =>
+      expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+        "a1",
+        "a2",
+      ]),
+    );
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+    });
+    // Retry still re-issues that folder's read rather than a library refresh.
+    const reads = itemReads("folder-x");
+    await act(() => result.current.retryRecovery());
+    expect(itemReads("folder-x")).toBe(reads + 1);
+    expect(result.current.selected).toBe("folder-x");
+    expect(result.current.recovery).toBeNull();
+  });
+
+  it("does not replace a folder Retry with a library refresh Retry", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      children: { "folder-x": [] },
+      items: [item("a1", "root-a"), item("x1", "folder-x")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    host.update({
+      itemsError: { "folder-x": ioError("The folder could not be read.") },
+    });
+    await act(() => result.current.selectFolder("folder-x"));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+    });
+    // The completion's own status read now rejects.
+    host.update({
+      itemsError: {},
+      statusErrorQueue: [ioError("The library could not be re-read.")],
+    });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await waitFor(() => expect(statusCalls()).toBe(2));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      read: "items",
+    });
+    const reads = itemReads("folder-x");
+    host.update({ statusErrorQueue: [] });
+    await act(() => result.current.retryRecovery());
+    expect(itemReads("folder-x")).toBe(reads + 1);
+    expect(result.current.selected).toBe("folder-x");
+    expect(result.current.recovery).toBeNull();
+  });
+
+  it("publishes one library Retry for a genuine refresh failure and does not spin", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("a1", "root-a")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const statusCalls = () =>
+      host.calls.filter((call) => call.command === "catalog_status").length;
+    const itemReads = (folderId: string) =>
+      host.calls.filter(
+        (call) =>
+          call.command === "list_items" && call.args?.folderId === folderId,
+      ).length;
+    // Nothing competes with this refresh: its own read simply fails.
+    host.update({
+      itemsReject: { "root-a": ioError("The library could not be re-read.") },
+    });
+    host.bridge.registry.registerStarted(started("source-a", "job-a"));
+    act(() => host.emit("scan:finished", completed()));
+    await waitFor(() =>
+      expect(result.current.recovery).toMatchObject({
+        kind: "refresh",
+        sourceId: "source-a",
+        message: "The library could not be re-read.",
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // One attempt, one banner: a failure that nothing superseded is final.
+    expect(statusCalls()).toBe(2);
+    expect(itemReads("root-a")).toBe(2);
+    // Retry re-runs the library read the completion failed.
+    host.update({
+      items: [item("a1", "root-a"), item("a2", "root-a")],
+      itemsReject: {},
+    });
+    await act(() => result.current.retryRecovery());
+    expect(statusCalls()).toBe(3);
+    expect(result.current.library.items.map((entry) => entry.id)).toEqual([
+      "a1",
+      "a2",
+    ]);
+    expect(result.current.recovery).toBeNull();
   });
 });

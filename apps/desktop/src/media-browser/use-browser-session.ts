@@ -82,9 +82,12 @@ export function useBrowserSession(
     [],
   );
   const deferredSearch = useDeferredValue(search);
-  // In durable mode the catalog is the only source of folders and items.
+  // In durable mode the catalog is the only source of folders and items. The
+  // current folder is whatever catalog id the controller published; there is
+  // no fixture id to fall back to, so an empty string simply selects nothing
+  // until the first page lands.
   const libraryView = catalog ? catalog.library : library;
-  const selectedView = catalog ? catalog.selected || "field" : selected;
+  const selectedView = catalog ? catalog.selected : selected;
   const stateView: BrowserState = catalog
     ? catalog.phase === "loading" || catalog.phase === "idle"
       ? "loading"

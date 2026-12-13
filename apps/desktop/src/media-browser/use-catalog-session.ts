@@ -97,7 +97,14 @@ export type CatalogRecovery = {
   folderId?: string;
   /** True when the failed operation was a child-page "Load more". */
   more?: boolean;
+  /** The failed read: the folder's item page or one of its child pages. */
+  read?: "items" | "children";
   sourceId?: string;
+  /**
+   * Monotonic id of the operation that raised this banner. A read that
+   * answers after a newer folder operation started must not replace it.
+   */
+  op?: number;
 };
 
 export type FolderPage = {
@@ -389,7 +396,12 @@ export function useCatalogSession(
   );
   const [busy, setBusy] = useState(false);
   const [fileActions, setFileActions] = useState(false);
-  const [recovery, setRecovery] = useState<CatalogRecovery | null>(null);
+  const [recovery, setRecoveryState] = useState<CatalogRecovery | null>(null);
+  /**
+   * The banner shown to the user, mirrored in the same step it is published.
+   * A refresh uses it to check who owns the current recovery.
+   */
+  const recoveryRef = useRef<CatalogRecovery | null>(null);
   const [pendingCancelJob, setPendingCancelJob] = useState<string | null>(null);
   const pendingCancelJobRef = useRef<string | null>(null);
   const [canRebuildStore, setCanRebuildStore] = useState(false);
@@ -412,7 +424,29 @@ export function useCatalogSession(
   );
   const navigationTicket = useRef(0);
   const selectionTicket = useRef(0);
+  /**
+   * The ticket of the folder selection that is still reading, if any. Until it
+   * settles, `selectedRef` still names the previous folder, so a terminal
+   * refresh must not treat that folder as the visible one.
+   */
+  const pendingSelection = useRef<number | null>(null);
+  /**
+   * Sources whose import-completion refresh is waiting for the folder
+   * selection that owns the visible grid to settle. This is a queue, not a
+   * per-race escape hatch: every deferral ends in exactly one refresh of
+   * whatever folder is active when the selection releases ownership.
+   */
+  const deferredRefresh = useRef(new Set<string>());
+  /**
+   * Bumped when a completion is retained after the operation owning the grid
+   * has already settled. Such an entry has no owner left to flush it, so it
+   * drains on the commit this signal causes.
+   */
+  const [refreshDrain, setRefreshDrain] = useState(0);
   const switchTicket = useRef(0);
+  /** Monotonic folder-operation id; the banner is owned by the newest one. */
+  const folderOp = useRef(0);
+  const bannerOp = useRef(0);
   const alive = useRef(true);
   useEffect(
     () => () => {
@@ -445,6 +479,26 @@ export function useCatalogSession(
     setFolderPages(next);
   }, []);
 
+  /**
+   * Shows a recovery banner and records its owner in the same step, so a
+   * background refresh can tell its own banner from a folder operation's
+   * recovery without guessing from state that has not committed yet.
+   */
+  const publishRecovery = useCallback(
+    (
+      next:
+        | CatalogRecovery
+        | null
+        | ((shown: CatalogRecovery | null) => CatalogRecovery | null),
+    ) => {
+      const value =
+        typeof next === "function" ? next(recoveryRef.current) : next;
+      recoveryRef.current = value;
+      setRecoveryState(value);
+    },
+    [],
+  );
+
   const loadRoot = useCallback(
     async (summary: RootSummary) => {
       // Only the newest load may publish: a switch made while an earlier read
@@ -468,7 +522,10 @@ export function useCatalogSession(
       restoreAbort.current?.abort();
       const controller = new AbortController();
       restoreAbort.current = controller;
-      setRecovery(null);
+      // A new root invalidates any banner a folder read from the previous
+      // library could still raise.
+      bannerOp.current = ++folderOp.current;
+      publishRecovery(null);
       setPhase("loading");
       setError("");
       try {
@@ -529,7 +586,7 @@ export function useCatalogSession(
         setPhase("error");
       }
     },
-    [bridge, publishPages],
+    [bridge, publishPages, publishRecovery],
   );
 
   /**
@@ -546,6 +603,9 @@ export function useCatalogSession(
       if (!more && page) return;
       if (more && !page?.nextCursor) return;
       const epoch = folderEpoch.current;
+      // This read may answer after the user has moved to another folder, so
+      // it can only report a banner while no newer operation owns it.
+      const op = ++folderOp.current;
       folderLoading.current.add(folderId);
       try {
         const result = await bridge.listFolders(
@@ -574,22 +634,39 @@ export function useCatalogSession(
           ...library,
           folders: libraryFolders(rootsRef.current, next),
         }));
-        setRecovery(null);
+        // Only the same read of the same folder may dismiss its banner: a
+        // child page that settles must not erase an item-page failure for the
+        // same folder, nor one raised by a newer operation.
+        publishRecovery((shown) => {
+          if (!shown || shown.kind !== "folder") return shown;
+          if (shown.folderId !== folderId) return shown;
+          if (shown.read !== "children" || Boolean(shown.more) !== more)
+            return shown;
+          if (shown.op !== undefined && shown.op > op) return shown;
+          return null;
+        });
       } catch (caught) {
-        if (alive.current && epoch === folderEpoch.current) {
-          setRecovery({
+        if (
+          alive.current &&
+          epoch === folderEpoch.current &&
+          op >= bannerOp.current
+        ) {
+          bannerOp.current = op;
+          publishRecovery({
             kind: "folder",
             folderId,
             more,
+            read: "children",
             sourceId: current.sourceId,
             message: messageOf(caught),
+            op,
           });
         }
       } finally {
         folderLoading.current.delete(folderId);
       }
     },
-    [bridge, publishPages],
+    [bridge, publishPages, publishRecovery],
   );
 
   const expandFolder = useCallback(
@@ -666,9 +743,46 @@ export function useCatalogSession(
     void bootstrap();
   }, [bootstrap]);
 
-  /** Re-read the catalog after a terminal message; no counter arithmetic. */
+  /**
+   * Re-read the catalog after a terminal message; no counter arithmetic.
+   *
+   * Coordination rule: a refresh never reads while a folder selection is
+   * settling. It queues the source instead, and the selection that owns the
+   * grid flushes the queue once it settles, so the completion is still
+   * reflected — in the folder that is active by then — instead of being lost
+   * or aimed at the folder the user is leaving. A refresh is background
+   * maintenance: it may dismiss or replace its own banner, never a folder
+   * read's recovery.
+   */
   const refreshAfterTerminal = useCallback(
     async (sourceId: string) => {
+      if (!alive.current) return;
+      if (pendingSelection.current !== null) {
+        deferredRefresh.current.add(sourceId);
+        return;
+      }
+      // The selection generation this refresh was started for. A folder
+      // switch made while the reads are in flight owns the visible grid, its
+      // counts and its recovery, so this refresh must neither publish nor
+      // claim a banner afterwards.
+      const selection = selectionTicket.current;
+      /**
+       * The completion still applies to this library, but a newer same-source
+       * operation owns the visible grid. Retain the intent and re-run it for
+       * the folder that is active once that operation settles, instead of
+       * dropping the rows and counts the import just committed. A library that
+       * is no longer on screen makes the completion genuinely obsolete.
+       */
+      const retainAcrossHandoff = () => {
+        if (rootRef.current?.sourceId !== sourceId) return false;
+        deferredRefresh.current.add(sourceId);
+        // A selection that is still reading flushes the queue when it settles.
+        // Anything else has already settled, so schedule the drain.
+        if (pendingSelection.current === null) {
+          setRefreshDrain((count) => count + 1);
+        }
+        return true;
+      };
       const jobId = bridge.registry.jobForSource(sourceId)?.jobId;
       try {
         const status = await bridge.catalogStatus();
@@ -699,9 +813,26 @@ export function useCatalogSession(
         // A terminal for a library that is not on screen updates only that
         // library's record; the visible grid, title and counts do not change.
         if (rootRef.current?.sourceId !== sourceId) return;
+        // A folder switch that is still reading owns the visible grid, and
+        // `selectedRef` still names the folder it is leaving. The selection
+        // that claimed the grid was not visible when this refresh started, so
+        // the ticket comparison below cannot see it: queue the refresh behind
+        // it rather than reading rows the user is not looking at.
+        if (pendingSelection.current !== null) {
+          deferredRefresh.current.add(sourceId);
+          return;
+        }
         // A root/folder load owns the visible state right now; advancing the
-        // load ticket here would cancel that navigation.
         if (navigation.current) return;
+        // A folder switch since this refresh started also owns the visible
+        // state, even though it does not advance the load ticket. It stayed in
+        // this library, so the completion is still owed to the folder that is
+        // active now: retain it rather than reading rows for a folder the user
+        // has left.
+        if (selection !== selectionTicket.current) {
+          retainAcrossHandoff();
+          return;
+        }
         const ticket = ++loadTicket.current;
         const epoch = ++folderEpoch.current;
         folderLoading.current.clear();
@@ -737,6 +868,13 @@ export function useCatalogSession(
           (jobId && bridge.registry.jobForSource(sourceId)?.jobId !== jobId)
         )
           return;
+        // These rows were read for a folder that a newer same-source selection
+        // has since replaced. Publishing them would put them under the wrong
+        // scope, so retain the completion for the folder now on screen.
+        if (selection !== selectionTicket.current) {
+          retainAcrossHandoff();
+          return;
+        }
         setRoot(fresh);
         rootRef.current = fresh;
         publishPages(pages);
@@ -751,7 +889,10 @@ export function useCatalogSession(
         // leave an empty phase behind; otherwise the grid stays suppressed
         // while the toolbar/status report the committed rows.
         setPhase(fresh.itemCount === 0 ? "empty" : "ready");
-        setRecovery(null);
+        // A completed refresh dismisses its own banner only; a folder read
+        // that failed while this ran keeps its own recovery.
+        bannerOp.current = ++folderOp.current;
+        publishRecovery((shown) => (shown?.kind === "refresh" ? null : shown));
       } catch (caught) {
         if (!alive.current) return;
         // A rejected refresh for a superseded job must not publish recovery.
@@ -759,18 +900,60 @@ export function useCatalogSession(
           return;
         }
         if (rootRef.current?.sourceId !== sourceId) return;
-        setRecovery({
+        // A selection claimed the grid while the status was reading: retry it
+        // from the queue once that selection settles.
+        if (pendingSelection.current !== null) {
+          deferredRefresh.current.add(sourceId);
+          return;
+        }
+        // A switch made while the refresh was reading keeps its own banner, but
+        // the completion it interrupted is still owed to this library: retain
+        // it so the failure is surfaced for the folder that is active now.
+        if (selection !== selectionTicket.current) {
+          retainAcrossHandoff();
+          return;
+        }
+        // The banner belongs to whoever raised it: a folder read's recovery
+        // offers Retry for that folder and outranks a background retry.
+        const shown = recoveryRef.current;
+        if (shown && shown.kind !== "refresh") return;
+        bannerOp.current = ++folderOp.current;
+        publishRecovery({
           kind: "refresh",
           sourceId,
           message:
             caught instanceof Error && caught.message
               ? caught.message
               : "The import finished, but this library could not be refreshed. Try again.",
+          op: bannerOp.current,
         });
       }
     },
-    [applyStatus, bridge, publishPages],
+    [applyStatus, bridge, publishPages, publishRecovery],
   );
+
+  /**
+   * Runs the refreshes that waited behind a folder selection, once, for the
+   * folder that is active now. Called when the owning selection settles.
+   */
+  const flushDeferredRefresh = useCallback(() => {
+    if (!alive.current || pendingSelection.current !== null) return;
+    if (deferredRefresh.current.size === 0) return;
+    const sources = [...deferredRefresh.current];
+    deferredRefresh.current.clear();
+    for (const sourceId of sources) void refreshAfterTerminal(sourceId);
+  }, [refreshAfterTerminal]);
+
+  /**
+   * A completion retained after the operation owning the grid had already
+   * settled has no owner left to flush it, so it drains on the commit that
+   * retention scheduled. A selection still reading keeps its entry until it
+   * settles and flushes the queue itself.
+   */
+  useEffect(() => {
+    if (refreshDrain === 0) return;
+    flushDeferredRefresh();
+  }, [refreshDrain, flushDeferredRefresh]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -825,15 +1008,23 @@ export function useCatalogSession(
       if (job.outcome) void refreshAfterTerminal(job.sourceId);
       const visible = rootRef.current?.sourceId === job.sourceId;
       if (!visible) return;
-      // Scan failures live in the scan banner, tied to this job and source.
-      if (job.terminal) setRecovery(null);
+      // Scan failures live in the scan banner, tied to this job and source. A
+      // folder read's Retry is the user's way back into that folder, so it
+      // survives the completion: only the banners a terminal supersedes — the
+      // scan's own — are dismissed here.
+      if (job.terminal) {
+        publishRecovery((shown) => (shown?.kind === "folder" ? shown : null));
+      }
     });
-  }, [bridge, enabled, refreshAfterTerminal]);
+  }, [bridge, enabled, publishRecovery, refreshAfterTerminal]);
 
   const startScan = useCallback(
     async (sourceId: string) => {
+      // Starting an import deliberately dismisses any banner; older folder
+      // reads that answer later are stale.
+      bannerOp.current = ++folderOp.current;
       setError("");
-      setRecovery(null);
+      publishRecovery(null);
       try {
         // The registry is authoritative: it replays any frames that beat this
         // promise, including a terminal, so nothing is overwritten here.
@@ -841,15 +1032,17 @@ export function useCatalogSession(
       } catch (caught) {
         if (!alive.current) return;
         if (rootRef.current?.sourceId === sourceId) {
-          setRecovery({
+          bannerOp.current = ++folderOp.current;
+          publishRecovery({
             kind: "startup",
             sourceId,
             message: messageOf(caught),
+            op: bannerOp.current,
           });
         }
       }
     },
-    [bridge],
+    [bridge, publishRecovery],
   );
 
   const afterRegistration = useCallback(
@@ -1034,10 +1227,12 @@ export function useCatalogSession(
       }
     } catch (caught) {
       if (alive.current && rootRef.current?.sourceId === current.sourceId) {
-        setRecovery({
+        bannerOp.current = ++folderOp.current;
+        publishRecovery({
           kind: "startup",
           sourceId: current.sourceId,
           message: messageOf(caught),
+          op: bannerOp.current,
         });
       }
     } finally {
@@ -1046,7 +1241,7 @@ export function useCatalogSession(
         setPendingCancelJob(null);
       }
     }
-  }, [bridge, refreshAfterTerminal, scans]);
+  }, [bridge, publishRecovery, refreshAfterTerminal, scans]);
 
   const retryImport = useCallback(async () => {
     const current = rootRef.current;
@@ -1098,19 +1293,29 @@ export function useCatalogSession(
         })();
         return;
       }
-      const resolved = folderId === "field" ? current.rootFolderId : folderId;
+      // The selected folder is always the catalog id the caller named; an
+      // empty id is not a folder and never becomes a selection.
+      if (!folderId) return;
+      const op = ++folderOp.current;
+      // A deliberate switch owns the banner from here: whatever a previous
+      // folder read reports later is stale and must not replace it.
+      bannerOp.current = op;
       setError("");
-      setRecovery(null);
+      publishRecovery(null);
+      // This selection owns the visible grid until its item page and its child
+      // page have settled, so a terminal refresh must not read or publish for
+      // the folder it can still see.
+      pendingSelection.current = ticket;
       try {
-        const page = await bridge.listItems(resolved);
+        const page = await bridge.listItems(folderId);
         if (
           !alive.current ||
           rootRef.current?.sourceId !== current.sourceId ||
           ticket !== selectionTicket.current
         )
           return;
-        setSelected(resolved);
-        selectedRef.current = resolved;
+        setSelected(folderId);
+        selectedRef.current = folderId;
         setTotalItems(page.totalItems);
         // Browsing stays available during an import: a folder page that has
         // rows must leave the pre-import empty phase behind.
@@ -1123,39 +1328,63 @@ export function useCatalogSession(
         }));
         // A folder's direct children are loaded only when it is selected or
         // expanded, so a children-only folder can offer its real subfolders.
-        await ensureChildren(resolved);
+        await ensureChildren(folderId);
         const live = rootRef.current;
-        if (!alive.current || !live || live.sourceId !== current.sourceId) {
+        // The preference belongs to the selection that just landed: a newer
+        // selection has already stored its own choice, and this older child
+        // page answering later must not overwrite it.
+        if (
+          !alive.current ||
+          ticket !== selectionTicket.current ||
+          !live ||
+          live.sourceId !== current.sourceId
+        ) {
           return;
         }
-        if (resolved === live.rootFolderId) {
+        if (folderId === live.rootFolderId) {
           clearRememberedFolder();
         } else {
           const ancestors = folderAncestors(
             folderPagesRef.current,
             live.rootFolderId,
-            resolved,
+            folderId,
           );
           if (ancestors) {
             rememberFolder({
               sourceId: live.sourceId,
-              folderId: resolved,
+              folderId,
               ancestors,
             });
           }
         }
       } catch (caught) {
-        if (alive.current && ticket === selectionTicket.current) {
-          setRecovery({
+        if (
+          alive.current &&
+          ticket === selectionTicket.current &&
+          rootRef.current?.sourceId === current.sourceId &&
+          op >= bannerOp.current
+        ) {
+          bannerOp.current = op;
+          publishRecovery({
             kind: "folder",
-            folderId: resolved,
+            folderId,
+            read: "items",
             sourceId: current.sourceId,
             message: messageOf(caught),
+            op,
           });
+        }
+      } finally {
+        // Release ownership only for this selection: a newer one has already
+        // claimed it. A refresh that queued behind the settled selection now
+        // reads the folder that is actually on screen.
+        if (pendingSelection.current === ticket) {
+          pendingSelection.current = null;
+          flushDeferredRefresh();
         }
       }
     },
-    [applyStatus, bridge, loadRoot],
+    [applyStatus, bridge, flushDeferredRefresh, loadRoot, publishRecovery],
   );
 
   const switchRoot = useCallback(

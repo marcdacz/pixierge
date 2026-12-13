@@ -6,6 +6,8 @@ export function FolderSidebar({
   id,
   folders,
   initialExpandedIds,
+  expandedFolders,
+  onExpandedChange,
   selected,
   onSelect,
   onExpand,
@@ -19,6 +21,8 @@ export function FolderSidebar({
   id: string;
   folders: MediaFolder[];
   initialExpandedIds?: string[];
+  expandedFolders?: Set<string>;
+  onExpandedChange?: (next: Set<string>) => void;
   selected: string;
   onSelect: (id: string) => void;
   onExpand?: (id: string) => void;
@@ -62,6 +66,8 @@ export function FolderSidebar({
       {folders.length ? (
         <FolderTree
           initialExpandedIds={initialExpandedIds}
+          expanded={expandedFolders}
+          onExpandedChange={onExpandedChange}
           folders={folders}
           selected={selected}
           onSelect={onSelect}

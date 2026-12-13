@@ -1,5 +1,14 @@
 import { useTheme } from "../use-theme";
-import { lazy, Suspense, useCallback, useEffect, useId, useRef } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   FolderPlus,
   FolderOpen,
@@ -30,7 +39,7 @@ import {
 } from "./use-browser-session";
 import { useCatalogSession } from "./use-catalog-session";
 import type { ReplacementPrompt, ScanStatus } from "./use-catalog-session";
-import type { MediaItem } from "./model";
+import { indexFolders, type MediaFolder, type MediaItem } from "./model";
 import { catalog as catalogBridge } from "./tauri-transport";
 const ImageViewer = lazy(() =>
   import("./components/image-viewer").then((module) => ({
@@ -70,6 +79,61 @@ function scanDetail(scan: ScanStatus): string | null {
   }
   if (scan.state === "failed" && scan.reason) return scan.reason;
   return null;
+}
+
+/**
+ * One in-memory expansion set for both folder surfaces, owned by the session
+ * rather than by an individual tree. Roots seed once when the first records
+ * arrive and the selected folder's ancestors open when the selection changes;
+ * a branch the user collapsed stays collapsed across popup remounts, breakpoint
+ * changes and arriving folder pages. Nothing is persisted.
+ */
+function useFolderExpansion(
+  folders: MediaFolder[],
+  selected: string,
+  initialExpandedIds: string[] = [],
+) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const index = useMemo(() => indexFolders(folders), [folders]);
+  const seeded = useRef(false);
+  const previousSelection = useRef<string | null>(null);
+  const initialIds = useRef(initialExpandedIds);
+  useEffect(() => {
+    const selectionChanged = previousSelection.current !== selected;
+    const needsSeed =
+      !seeded.current &&
+      (index.roots.length > 0 || initialIds.current.length > 0);
+    if (!needsSeed && !selectionChanged) return;
+    const additions = new Set<string>();
+    if (needsSeed) {
+      seeded.current = true;
+      for (const id of initialIds.current) additions.add(id);
+      for (const root of index.roots) additions.add(root.id);
+    }
+    if (selectionChanged) previousSelection.current = selected;
+    if (selectionChanged && selected) {
+      let folder = index.byId.get(selected);
+      const visited = new Set<string>();
+      while (folder?.parentId && !visited.has(folder.id)) {
+        visited.add(folder.id);
+        additions.add(folder.parentId);
+        folder = index.byId.get(folder.parentId);
+      }
+    }
+    if (!additions.size) return;
+    setExpanded((current) => {
+      const next = new Set(current);
+      let added = false;
+      for (const id of additions) {
+        if (!next.has(id)) {
+          next.add(id);
+          added = true;
+        }
+      }
+      return added ? next : current;
+    });
+  }, [index, selected]);
+  return [expanded, setExpanded] as const;
 }
 
 function ReplacementDialog({
@@ -187,6 +251,21 @@ export function MediaBrowserSession({
   const addFolder = catalogEnabled
     ? () => void catalogController.addFolder()
     : () => picker.current?.showModal();
+  // One in-memory expansion set for both folder surfaces: the desktop sidebar
+  // and the compact switcher stay in step, and nothing is persisted. The
+  // durable library names the home folder by its catalog id; the local
+  // harness keeps its fixture id.
+  const [expandedFolders, setExpandedFolders] = useFolderExpansion(
+    library.folders,
+    selected,
+    options.initialExpandedFolders,
+  );
+  const homeFolderId = catalogEnabled
+    ? (catalogController.root?.rootFolderId ?? "")
+    : "field";
+  const goHome = () => {
+    if (homeFolderId) selectFolder(homeFolderId);
+  };
   const loadFull = useCallback(
     (entry: MediaItem) =>
       previewCache
@@ -307,7 +386,7 @@ export function MediaBrowserSession({
             href="#"
             onClick={(e) => {
               e.preventDefault();
-              selectFolder("field");
+              goHome();
             }}
             aria-label="Pixierge home"
           >
@@ -335,6 +414,8 @@ export function MediaBrowserSession({
             collapsed={sidebarCollapsed}
             onCollapse={toggleSidebar}
             folders={library.folders}
+            expandedFolders={expandedFolders}
+            onExpandedChange={setExpandedFolders}
             selected={selected}
             onSelect={selectFolder}
             onExpand={(id) => void catalogController.expandFolder(id)}
@@ -370,6 +451,9 @@ export function MediaBrowserSession({
                   <FolderSwitcher
                     initialExpandedIds={options.initialExpandedFolders}
                     folders={library.folders}
+                    homeId={homeFolderId}
+                    expandedFolders={expandedFolders}
+                    onExpandedChange={setExpandedFolders}
                     selected={selected}
                     name={folder?.name || "Media"}
                     count={headerCount}
