@@ -1,0 +1,13 @@
+{
+  "name": "pixierge-px-03-s01-spike",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Private Storybook prototype for PX-03-S01. Not production code.",
+  "scripts": {
+    "storybook": "../../node_modules/.bin/storybook dev -p 6103 --host 127.0.0.1 --no-open",
+    "build-storybook": "../../node_modules/.bin/storybook build -o /Users/marcdacz/.hermes/profiles/pixierge/cache/scratch/px-03-s01-storybook-visible",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json",
+    "test": "../../node_modules/.bin/vitest run --config vitest.config.ts"
+  }
+}
