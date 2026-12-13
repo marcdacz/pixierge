@@ -97,14 +97,14 @@ npm run validate -- browser --grep "mobile navigation"
 npm run validate -- --full
 ```
 
-A focused browser run uses existing app and Storybook builds; rebuild changed inputs first with `npm run validate -- build` and `npm run validate -- storybook`. `npm run test:browser` rebuilds both automatically. The full automated gate includes tooling tests, unit tests, types, formatting, app/Storybook builds, browser tests and Rust checks. It does not establish native lifecycle acceptance or replace independent review.
+A focused browser run uses existing app and Storybook builds; rebuild changed inputs first with `npm run validate -- build` and `npm run validate -- storybook`. `npm run test:browser` rebuilds both automatically. The full automated gate includes tooling tests, unit tests, types, formatting, app/Storybook builds, browser tests and Rust checks. On macOS it also runs the native desktop smoke suite and screenshot comparisons. Independent review and any lifecycle criteria outside those scenarios still require their own evidence.
 
 The runner writes full logs and a JSON report under ignored `.local/validation/<run>/`. Reports identify commands, exit codes, durations, environment and a Git HEAD plus source fingerprint (including nonignored dirty/untracked files). Source changes during a run prevent a passing report. Relevant dependency/environment changes also invalidate prior evidence; reports are not an automatic acceptance gate or cache.
 
-For changes that affect a desktop journey or the smoke suite, run the native checks on macOS:
+To run just the native checks on macOS, or watch the scenario in the app window:
 
 ```sh
-npm run test:desktop
+npm run validate -- desktop
 npm run test:desktop -- --watch
 ```
 
@@ -112,4 +112,4 @@ The suite launches Pixierge with a temporary catalog, imports a synthetic nested
 
 Add a desktop scenario when it covers a distinct failure across the webview, Tauri commands, filesystem or lifecycle. Share reviewed screenshots and the verification results for approval. When automated coverage verifies the relevant behavior, it replaces the routine owner-run smoke test.
 
-Video is optional. Ordinary browser tests exclude demo specs. With explicit owner consent, use `npm run demo:browser -- --recording-approved` to record the synthetic browser journey. Inspect playback before using it as evidence.
+Desktop smoke results and screenshots are the default approval evidence for the app lifecycle. Video is user-driven. When the owner requests it, use `npm run demo:browser -- --recording-approved` to record the synthetic browser journey and inspect playback before sharing it.

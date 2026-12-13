@@ -64,6 +64,20 @@ test("runner saves output and preserves failures and timeouts", async () => {
   }
 });
 
+test("validation selects native desktop smoke only on macOS", () => {
+  const mac = selection(["--full"], "darwin").names;
+  assert.equal(mac.at(-1), "desktop");
+  for (const platform of ["linux", "win32"]) {
+    assert.deepEqual(selection(["--full"], platform).names, mac.slice(0, -1));
+    assert.throws(() => selection(["desktop"], platform), /requires macOS/);
+  }
+  assert.deepEqual(selection(["desktop"], "darwin"), {
+    names: ["desktop"],
+    extra: [],
+  });
+  assert.throws(() => selection(["desktop", "--update-baselines"], "darwin"));
+});
+
 test("ordinary validation cannot select the recording configuration", () => {
   assert.throws(() => selection(["demo"]));
   assert.throws(() =>
@@ -110,5 +124,5 @@ test("browser and demo suites stay isolated and direct demo execution requires c
     PIXIERGE_RECORDING_APPROVED: "",
   });
   assert.notEqual(blocked.status, 0);
-  assert.match(blocked.stderr, /Recording requires explicit owner approval/);
+  assert.match(blocked.stderr, /Recording requires an explicit owner request/);
 });

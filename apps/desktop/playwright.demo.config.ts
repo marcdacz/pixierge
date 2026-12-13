@@ -5,7 +5,7 @@ if (
   !process.argv.includes("--list")
 ) {
   throw new Error(
-    "Recording requires explicit owner approval. Use npm run demo:browser -- --recording-approved from the repository root after approval.",
+    "Recording requires an explicit owner request. Use npm run demo:browser -- --recording-approved from the repository root for a requested video.",
   );
 }
 export default defineConfig(shared, {

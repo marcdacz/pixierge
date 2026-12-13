@@ -34,7 +34,7 @@ Every implementation task, backend or frontend, must satisfy all of the followin
 - Implementation preserves the approved design/contracts and has the required review. Document delivered behavior and material limitations.
 - For approval of visible behavior, give the owner reviewed screenshots from the actual app using synthetic fixtures. Include the relevant states, revision and verification results. Use command or database evidence for behavior that screenshots cannot show.
 - Run the automated macOS desktop smoke suite for relevant changes. Its results and screenshots replace a routine request for the owner to smoke-test the app when they cover the behavior at issue. Identify any acceptance criterion that still requires native or manual verification.
-- Video is optional. Only prepare or record it when the owner explicitly requests or approves it. Include reviewed playback and reproduction details if a video is supplied.
+- Use desktop smoke results and screenshots as the default approval evidence for covered app lifecycle behavior. Treat video as out of scope unless the owner initiates a recording request. Skip recording prompts, waiver requests and recording dispositions in routine work.
 - Keep missing required tooling, evidence or review visibly incomplete. Update task status and its mini-feature diagram accurately. Public handoff includes only safe evidence of delivered behavior.
 
 ## UI defaults
@@ -48,13 +48,13 @@ Every implementation task, backend or frontend, must satisfy all of the followin
 - Run `npm run check:rust` and `npm run format:rust:check` for the current Rust workspace foundation.
 - Use npm workspaces for JavaScript packages and Cargo workspaces for Rust crates. Commit both lockfiles.
 - Frontend and Storybook use npm workspaces. Run `npm test`, `npm run typecheck`, `npm run format:check`, `npm run build` and `npm run build-storybook`; use `npm run test:browser` for real browser interaction/accessibility checks. Report native platform and packaging checks only for platforms and artifacts actually exercised.
-- Run `npm run test:desktop` for changes to desktop journeys or smoke tooling. Add or extend a scenario when it covers a distinct risk across the UI, Tauri IPC, filesystem, persistence or app lifecycle. Reuse a representative synthetic fixture and keep equivalent permutations in frontend or unit tests. Review intentional visual changes before refreshing baselines.
+- The full validation gate runs native desktop smoke and screenshot comparisons on macOS. Use `npm run validate -- desktop` for a focused run. Add or extend a scenario when it covers a distinct risk across the UI, Tauri IPC, filesystem, persistence or app lifecycle. Reuse a representative synthetic fixture and keep equivalent permutations in frontend or unit tests. Review intentional visual changes before refreshing baselines.
 - These instructions define the workflow but do not claim that CI or automated completion gates already enforce it.
 
 ## Efficient execution
 - Use `npm run preflight -- tooling|browser|desktop` for environment checks. `npm run desktop:dev` and `npm run desktop:build -- --bundles app` select the scoped Xcode environment automatically; do not change global toolchain settings.
-- Use `npm run validate -- <check>` for focused checks and `npm run validate -- --full` for the complete automated gate. Browser focus accepts Playwright arguments after `browser`; build app and Storybook first when their inputs changed. Reports/logs live in ignored `.local/validation/`. A passed report covers configured automated checks, not native lifecycle criteria or independent review.
-- Ordinary browser tests exclude recording specs. For optional video with explicit recording approval, use `npm run demo:browser -- --recording-approved`; do not set the approval flag on the owner's behalf without consent.
+- Use `npm run validate -- <check>` for focused checks and `npm run validate -- --full` for the complete automated gate. Browser focus accepts Playwright arguments after `browser`; build app and Storybook first when their inputs changed. Reports/logs live in ignored `.local/validation/`. Use the report as evidence for the scenarios and checks it ran. Record any other applicable native lifecycle evidence and independent review separately.
+- Ordinary browser tests exclude recording specs. When the owner requests a recording, use `npm run demo:browser -- --recording-approved` and inspect playback before sharing it.
 - Keep implementer ownership and request independent review after checks are ready. Use focused follow-up review for fixes. Carry compact handoffs with canonical links, approvals, branch, revision, model assignments, evidence and remaining work.
 - Reuse evidence only while relevant inputs/environment remain unchanged; keep focused and full results distinct. Check native window minimums against responsive breakpoints and verify native claims natively.
 - Task notes remain authoritative. Update their table/diagram together at meaningful status/dependency checkpoints; synchronisation is manual until tooling exists.

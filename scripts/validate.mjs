@@ -5,6 +5,7 @@ import {
   openSync,
   closeSync,
   readFileSync,
+  readSync,
   writeFileSync,
   lstatSync,
   readlinkSync,
@@ -26,15 +27,23 @@ export const checks = {
   ],
   rust: ["npm", ["run", "check:rust"]],
   "rust-format": ["npm", ["run", "format:rust:check"]],
+  desktop: ["npm", ["run", "test:desktop"]],
 };
 
-export function selection(args) {
+export function selection(args, platform = process.platform) {
   if (args.length === 1 && args[0] === "--full")
-    return { names: Object.keys(checks), extra: [] };
+    return {
+      names: Object.keys(checks).filter(
+        (name) => name !== "desktop" || platform === "darwin",
+      ),
+      extra: [],
+    };
   const [name, ...extra] = args;
+  if (name === "desktop" && platform !== "darwin")
+    throw new Error("Desktop smoke validation requires macOS.");
   if (!Object.hasOwn(checks, name) || (extra.length && name !== "browser"))
     throw new Error(
-      "Use --full, or scripts|unit|types|format|build|storybook|browser|rust|rust-format. Browser accepts Playwright arguments; build app and Storybook first.",
+      "Use --full, or scripts|unit|types|format|build|storybook|browser|rust|rust-format|desktop. Browser accepts Playwright arguments; build app and Storybook first.",
     );
   if (
     extra.some(
@@ -128,11 +137,38 @@ export function runLogged(
   });
 }
 
+function failureDetail(result) {
+  if (result.timedOut) return "timed out";
+  if (result.signal) return `terminated by ${result.signal}`;
+  const fd = openSync(resolve(root, result.log), "r");
+  const buffer = Buffer.alloc(32 * 1024);
+  try {
+    const size = readSync(fd, buffer);
+    const diagnostic = buffer
+      .toString("utf8", 0, size)
+      .replace(/\x1b\[[0-9;]*m/g, "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) =>
+        /^(?:error\b|fatal\b|fail\b|not ok\b|npm error\b)|\berror TS\d+:|\bspawn .+ (?:ENOENT|EACCES)\b/i.test(
+          line,
+        ),
+      );
+    return diagnostic?.slice(0, 240) ?? `exit ${result.exitCode}; see log`;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 async function main() {
   const { names, extra } = selection(process.argv.slice(2));
   // Preflight all selected dependencies before doing expensive builds.
   let env = preflight(names.includes("browser") ? "browser" : "tooling");
-  if (names.includes("rust") || names.includes("rust-format"))
+  if (
+    names.includes("rust") ||
+    names.includes("rust-format") ||
+    names.includes("desktop")
+  )
     env = { ...env, ...preflight("desktop") };
   const directory = resolve(
     root,
@@ -161,17 +197,16 @@ async function main() {
   for (const name of names) {
     const [command, args] = checks[name];
     const actualArgs = [...args, ...(name === "browser" ? extra : [])];
-    console.log(`Running ${name}…`);
     const result = await runLogged(command, actualArgs, {
       env,
       log: resolve(directory, `${name}.log`),
     });
     report.checks.push({ name, command: [command, ...actualArgs], ...result });
     save();
-    console.log(
-      `${result.exitCode === 0 && !result.timedOut ? "PASS" : "FAIL"} ${name} (${(result.durationMs / 1000).toFixed(1)}s)`,
-    );
-    if (result.exitCode !== 0 || result.timedOut) break;
+    if (result.exitCode !== 0 || result.timedOut) {
+      console.error(`FAIL ${name}: ${failureDetail(result)} (${result.log})`);
+      break;
+    }
   }
   report.finishedAt = new Date().toISOString();
   report.finalRevision = snapshot();
@@ -185,7 +220,11 @@ async function main() {
     report.reason =
       "Source changed during validation; evidence is not current.";
   save();
-  console.log(`Report: ${relative(root, reportPath)}`);
+  if (report.reason) console.error(report.reason);
+  const passed = report.checks.filter((c) => c.exitCode === 0 && !c.timedOut);
+  console.log(
+    `${report.status.toUpperCase()} ${report.mode}: ${passed.length}/${names.length} checks passed | fingerprint ${report.revision.fingerprint} | report ${relative(root, reportPath)}`,
+  );
   if (report.status !== "passed") process.exitCode = 1;
 }
 

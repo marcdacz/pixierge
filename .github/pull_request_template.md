@@ -5,7 +5,7 @@ Describe the problem and implemented outcome. Exclude private plans and future s
 List actual checks and results, implementation revision, and any limitations.
 
 ## Approval evidence
-Include reviewed screenshots for visible changes and relevant automated smoke results. Identify any behavior that still needs manual verification. Video is optional and requires owner consent before capture. Keep confidential evidence and planning links private.
+Include reviewed screenshots for visible changes and relevant automated smoke results. Identify any behavior that still needs manual verification. Include video only when the owner requests it. Keep confidential evidence and planning links private.
 
 ## Completion
 - [ ] All task acceptance criteria are verified at this revision.

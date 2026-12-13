@@ -5,7 +5,7 @@ import { preflight, root } from "./preflight.mjs";
 const args = process.argv.slice(2);
 if (args.length !== 1 || args[0] !== "--recording-approved") {
   console.error(
-    "Recording not authorised. Ask the owner first; after an explicit yes, run npm run demo:browser -- --recording-approved.",
+    "Recording not authorised. Run npm run demo:browser -- --recording-approved only when the owner has requested a video.",
   );
   process.exitCode = 1;
 } else {
