@@ -329,6 +329,10 @@ async fn add_library(
         document_token,
         replacement_token,
         |_document_token| async move {
+            #[cfg(feature = "desktop-e2e")]
+            if let Some(path) = std::env::var_os("PIXIERGE_E2E_FIXTURE") {
+                return Ok(Some(PathBuf::from(path)));
+            }
             // One panel per process. The guard clears on cancellation, error
             // and the normal path alike.
             let Some(_guard) = PickerGuard::acquire(picker) else {
@@ -435,7 +439,17 @@ async fn adopt(
 fn main() {
     // Serialize initialization until the main window is ready to receive a relaunch.
     // Retain the lock file across launches; the OS releases the lock on exit or crash.
-    let lock_path = std::env::temp_dir().join("com.pixierge.desktop.startup.lock");
+    #[cfg(not(feature = "desktop-e2e"))]
+    let lock_dir = std::env::temp_dir();
+    #[cfg(feature = "desktop-e2e")]
+    let lock_dir = {
+        let profile = std::env::var_os("PIXIERGE_E2E_PROFILE")
+            .map(PathBuf::from)
+            .expect("desktop E2E requires an isolated profile");
+        assert!(profile.is_absolute() && profile.is_dir());
+        profile
+    };
+    let lock_path = lock_dir.join("com.pixierge.desktop.startup.lock");
     let lock = match std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -453,7 +467,7 @@ fn main() {
     };
     // The plugin can continue after a socket failure. Keep a second lock for the
     // process lifetime so that failure cannot create another product window.
-    let instance_path = std::env::temp_dir().join("com.pixierge.desktop.instance.lock");
+    let instance_path = lock_dir.join("com.pixierge.desktop.instance.lock");
     let instance_lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -470,10 +484,14 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let application = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            restore_main(app);
-        }))
+    let builder = tauri::Builder::default();
+    #[cfg(not(feature = "desktop-e2e"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        restore_main(app);
+    }));
+    #[cfg(feature = "desktop-e2e")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    let application = builder
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             catalog_status,
@@ -492,10 +510,17 @@ fn main() {
             }
             let mut app_data = None;
             let mut startup_failure: Option<String> = None;
-            for (label, path) in [
+            #[cfg(not(feature = "desktop-e2e"))]
+            let directories = [
                 ("application data", app.path().app_data_dir()),
                 ("cache", app.path().app_cache_dir()),
-            ] {
+            ];
+            #[cfg(feature = "desktop-e2e")]
+            let directories = [
+                ("application data", Ok::<_, tauri::Error>(lock_dir.join("data"))),
+                ("cache", Ok(lock_dir.join("cache"))),
+            ];
+            for (label, path) in directories {
                 let path = match path {
                     Ok(path) => path,
                     Err(_) => {
@@ -550,7 +575,10 @@ fn main() {
                 serde_json::to_string(&document_token).expect("a UUID is valid JSON")
             );
             let window = &app.config().app.windows[0];
-            tauri::WebviewWindowBuilder::from_config(app, window)?
+            let window = tauri::WebviewWindowBuilder::from_config(app, window)?;
+            #[cfg(feature = "desktop-e2e")]
+            let window = window.incognito(true);
+            window
                 .initialization_script(&script)
                 .on_navigation(|url| is_allowed_navigation(url, tauri::is_dev()))
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)

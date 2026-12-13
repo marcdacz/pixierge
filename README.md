@@ -83,7 +83,7 @@ npm run format:rust:check
 
 [Apache-2.0](LICENSE)
 
-## Local validation and recording
+## Local validation and approval evidence
 
 The desktop commands select the full Xcode developer directory for their own process on macOS. Override `DEVELOPER_DIR` when Xcode is installed elsewhere; no global toolchain switch is needed.
 
@@ -101,10 +101,15 @@ A focused browser run uses existing app and Storybook builds; rebuild changed in
 
 The runner writes full logs and a JSON report under ignored `.local/validation/<run>/`. Reports identify commands, exit codes, durations, environment and a Git HEAD plus source fingerprint (including nonignored dirty/untracked files). Source changes during a run prevent a passing report. Relevant dependency/environment changes also invalidate prior evidence; reports are not an automatic acceptance gate or cache.
 
-Ordinary browser tests exclude demo specs and do not record video. Recording is separate and requires explicit owner consent before preparation. After consent only:
+For changes that affect a desktop journey or the smoke suite, run the native checks on macOS:
 
 ```sh
-npm run demo:browser -- --recording-approved
+npm run test:desktop
+npm run test:desktop -- --watch
 ```
 
-The approval flag records the caller's assertion of consent; it is not an authentication mechanism. This records the existing synthetic browser journey, not native desktop behavior. Inspect playback before claiming demo coverage. Missing consent rejects before setup; explicit task waivers require agreed alternative verification.
+The suite launches Pixierge with a temporary catalog, imports a synthetic nested library, previews a long-named image, and checks the empty-folder state after relaunch. It supplies the synthetic folder at the native picker boundary. Three screenshots from the actual Tauri webview are compared with the macOS baselines at 1280 × 800 and 2× display scale. Actual screenshots and visual diffs are saved in a separate `.local/desktop-e2e/run-*` folder for each run. Review intended visual changes before running `npm run test:desktop -- --update-baselines` and inspect the resulting PNG changes.
+
+Add a desktop scenario when it covers a distinct failure across the webview, Tauri commands, filesystem or lifecycle. Share reviewed screenshots and the verification results for approval. When automated coverage verifies the relevant behavior, it replaces the routine owner-run smoke test.
+
+Video is optional. Ordinary browser tests exclude demo specs. With explicit owner consent, use `npm run demo:browser -- --recording-approved` to record the synthetic browser journey. Inspect playback before using it as evidence.
