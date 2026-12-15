@@ -28,6 +28,7 @@ import { FolderBreadcrumbs } from "./components/folder-breadcrumbs";
 import { ImageGrid } from "./components/image-grid";
 import { FolderSwitcher } from "./components/folder-switcher";
 import { FolderTiles, FOLDER_TILE_LIMIT } from "./components/folder-tiles";
+import { SearchResults } from "./components/search-results";
 import {
   SelectionHeader,
   SelectionActions,
@@ -38,7 +39,11 @@ import {
   type BrowserSessionOptions,
 } from "./use-browser-session";
 import { useCatalogSession } from "./use-catalog-session";
-import type { ReplacementPrompt, ScanStatus } from "./use-catalog-session";
+import type {
+  CatalogController,
+  ReplacementPrompt,
+  ScanStatus,
+} from "./use-catalog-session";
 import { indexFolders, type MediaFolder, type MediaItem } from "./model";
 import { catalog as catalogBridge } from "./tauri-transport";
 const ImageViewer = lazy(() =>
@@ -79,6 +84,109 @@ function scanDetail(scan: ScanStatus): string | null {
   }
   if (scan.state === "failed" && scan.reason) return scan.reason;
   return null;
+}
+
+function SearchScopeLine({
+  controller,
+  folderName,
+}: {
+  controller: CatalogController;
+  folderName: string;
+}) {
+  if (!controller.searchActive) return null;
+  const applied = controller.appliedSearch.trim();
+  const responseCurrent =
+    Boolean(applied) &&
+    controller.searchApplied?.folderId === controller.selected &&
+    controller.searchApplied?.raw === applied;
+  const searching =
+    controller.searchPending ||
+    (Boolean(applied) &&
+      (controller.searchStatus === "loading" ||
+        ((controller.searchStatus === "ready" ||
+          controller.searchStatus === "error") &&
+          !responseCurrent &&
+          !controller.searchQueryError)));
+  const failed =
+    Boolean(controller.searchQueryError) ||
+    (controller.searchStatus === "error" && responseCurrent);
+  return (
+    <div
+      className="catalog-search-scope"
+      data-testid="search-scope"
+      data-result-scope={
+        controller.searchApplied
+          ? `${controller.searchApplied.folderId}:${controller.searchApplied.raw}`
+          : ""
+      }
+    >
+      {searching ? (
+        <>
+          Searching filenames in <strong>{folderName}</strong> and its
+          subfolders…
+        </>
+      ) : failed ? (
+        <>
+          Search failed in <strong>{folderName}</strong> and its subfolders.
+        </>
+      ) : controller.searchStatus === "ready" && responseCurrent ? (
+        <>
+          Filename search in <strong>{folderName}</strong> and its subfolders ·{" "}
+          <span className="search-count">
+            {(controller.searchTotal ?? 0).toLocaleString()}{" "}
+            {(controller.searchTotal ?? 0) === 1 ? "match" : "matches"}
+          </span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function SearchPageFooter({ controller }: { controller: CatalogController }) {
+  if (!controller.searchItems.length) return null;
+  if (controller.searchPageStatus === "error") {
+    return (
+      <div className="search-page-footer is-error" role="alert">
+        <span>{controller.searchPageError}</span>
+        <Button variant="ghost" onClick={controller.retrySearchPage}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (controller.searchPageStatus === "loading") {
+    return (
+      <div className="search-page-footer" role="status">
+        <span className="spinner" aria-hidden="true" />
+        <span>Loading more…</span>
+      </div>
+    );
+  }
+  if (!controller.searchNextCursor && !controller.searchPreviousCursor)
+    return null;
+  return (
+    <div className="search-page-footer">
+      {controller.searchPreviousCursor && (
+        <Button
+          variant="ghost"
+          onClick={() => void controller.loadPreviousSearch()}
+        >
+          Load earlier
+        </Button>
+      )}
+      {controller.searchNextCursor && (
+        <Button
+          variant="ghost"
+          onClick={() => void controller.loadMoreSearch(false)}
+        >
+          Load more
+        </Button>
+      )}
+      <span className="sr-only">
+        More results load automatically when you scroll.
+      </span>
+    </div>
+  );
 }
 
 /**
@@ -353,15 +461,61 @@ export function MediaBrowserSession({
       {notice && undo && <button onClick={undoAction}>Undo</button>}
     </div>
   );
-  const headerCount = catalogEnabled ? totalItems : items.length;
+  const headerCount = catalogEnabled
+    ? catalogController.searchActive
+      ? (catalogController.searchTotal ?? 0)
+      : totalItems
+    : items.length;
   const showFolderStrip =
     state === "ready" &&
     !selection.mode &&
     childFolders.length > 0 &&
     !deferredSearch.trim() &&
+    !(catalogEnabled && catalogController.searchActive) &&
     (!catalogEnabled ||
       (catalogController.phase !== "recoveryRequired" &&
         catalogController.phase !== "unavailable"));
+  const searchFolderName = folder?.name || "this folder";
+  const searchAppliedText = catalogController.appliedSearch.trim();
+  const searchResponseCurrent =
+    Boolean(searchAppliedText) &&
+    catalogController.searchApplied?.folderId === selected &&
+    catalogController.searchApplied?.raw === searchAppliedText;
+  const searchAnnouncement = !catalogEnabled
+    ? ""
+    : selection.mode
+      ? ""
+      : catalogController.searchFeedback
+        ? catalogController.searchFeedback
+        : catalogController.searchPending ||
+            (Boolean(searchAppliedText) &&
+              (catalogController.searchStatus === "loading" ||
+                ((catalogController.searchStatus === "ready" ||
+                  catalogController.searchStatus === "error") &&
+                  !searchResponseCurrent &&
+                  !catalogController.searchQueryError)))
+          ? `Searching filenames in ${searchFolderName} and its subfolders.`
+          : Boolean(searchAppliedText) &&
+              catalogController.searchStatus === "ready" &&
+              searchResponseCurrent
+            ? `${(catalogController.searchTotal ?? 0).toLocaleString()} ${
+                (catalogController.searchTotal ?? 0) === 1 ? "match" : "matches"
+              } for ${searchAppliedText} in ${searchFolderName} and its subfolders.`
+            : Boolean(searchAppliedText) &&
+                catalogController.searchStatus === "error" &&
+                searchResponseCurrent
+              ? `Search failed in ${searchFolderName} and its subfolders.`
+              : "";
+  const lastSearchFocus = useRef(0);
+  useEffect(() => {
+    if (!catalogEnabled) return;
+    const request = catalogController.searchFocusRequest;
+    if (!request || request === lastSearchFocus.current) return;
+    lastSearchFocus.current = request;
+    browserRoot.current
+      ?.querySelector<HTMLInputElement>(".header-search input")
+      ?.focus();
+  }, [catalogEnabled, catalogController.searchFocusRequest, browserRoot]);
   return (
     <div
       ref={browserRoot}
@@ -399,14 +553,36 @@ export function MediaBrowserSession({
               setSearch(value);
               setRestoreId(null);
             }}
-            disabled={selection.mode || state === "loading"}
-            busy={search !== deferredSearch}
+            disabled={
+              selection.mode || (!catalogEnabled && state === "loading")
+            }
+            busy={
+              catalogEnabled
+                ? catalogController.searchBusy
+                : search !== deferredSearch
+            }
           />
           <div className="header-actions">
             <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <NotificationBell />
           </div>
         </header>
+        {catalogEnabled && (
+          <div
+            className="sr-only"
+            role="status"
+            aria-live="polite"
+            data-testid="search-announcement"
+          >
+            {searchAnnouncement}
+          </div>
+        )}
+        {catalogEnabled && !selection.mode && (
+          <SearchScopeLine
+            controller={catalogController}
+            folderName={searchFolderName}
+          />
+        )}
         <div className="app-body">
           <FolderSidebar
             id={sidebarId}
@@ -519,6 +695,19 @@ export function MediaBrowserSession({
                 </div>
               </>
             )}
+            {catalogEnabled &&
+              !selection.mode &&
+              catalogController.searchReturn &&
+              !search.trim() && (
+                <div className="back-to-search">
+                  <Button
+                    variant="ghost"
+                    onClick={() => catalogController.returnToSearch()}
+                  >
+                    <span aria-hidden="true">←</span> Back to search
+                  </Button>
+                </div>
+              )}
             {showFolderStrip && (
               <div
                 className="folder-strip"
@@ -585,6 +774,87 @@ export function MediaBrowserSession({
                   </>
                 )}
               </div>
+            ) : catalogEnabled && catalogController.searchActive ? (
+              catalogController.searchRestoring &&
+              catalogController.searchStatus !== "error" &&
+              catalogController.searchPageStatus !== "error" ? (
+                <div className="state-panel" role="status" aria-live="polite">
+                  <span className="spinner large" aria-hidden="true" />
+                  <h2>Restoring search results</h2>
+                  <p>Finding this photo in the refreshed results.</p>
+                </div>
+              ) : catalogController.searchStatus === "error" &&
+                catalogController.searchItems.length === 0 ? (
+                <div className="state-panel" role="alert">
+                  <AlertCircle size={32} aria-hidden="true" />
+                  <h2>Couldn’t search this folder</h2>
+                  <p>
+                    {catalogController.searchError ||
+                      "The search could not be completed. Try again."}
+                  </p>
+                  <div className="state-actions">
+                    {catalogController.searchErrorCode !==
+                      "INVALID_REQUEST" && (
+                      <Button onClick={catalogController.retrySearch}>
+                        Try again
+                      </Button>
+                    )}
+                    <Button onClick={() => setSearch("")}>Clear search</Button>
+                  </div>
+                </div>
+              ) : catalogController.searchItems.length > 0 ? (
+                <>
+                  {catalogController.searchQueryError && (
+                    <div className="catalog-banner" role="alert">
+                      <p>{catalogController.searchQueryError}</p>
+                    </div>
+                  )}
+                  <SearchResults
+                    items={catalogController.searchItems}
+                    trails={catalogController.searchTrails}
+                    previewCache={previewCache}
+                    photosOnly={photosOnly}
+                    onOpen={open}
+                    onOpenTrail={(item, folderId, destination) =>
+                      catalogController.openSearchResultFolder(
+                        folderId,
+                        item.id,
+                        destination,
+                      )
+                    }
+                    focusItemId={catalogController.searchFocusItemId}
+                    onFocusItem={catalogController.acknowledgeSearchFocus}
+                    onNearEnd={() => {
+                      if (
+                        !catalogController.searchNextCursor ||
+                        catalogController.searchPageStatus !== "idle" ||
+                        catalogController.searchStalePaused
+                      )
+                        return;
+                      void catalogController.loadMoreSearch(false);
+                    }}
+                    stalePaused={catalogController.searchStalePaused}
+                  />
+                  <SearchPageFooter controller={catalogController} />
+                </>
+              ) : catalogController.searchStatus === "loading" ||
+                catalogController.searchPending ? (
+                <div className="state-panel" role="status" aria-live="polite">
+                  <span className="spinner large" aria-hidden="true" />
+                  <h2>Searching filenames</h2>
+                  <p>Looking in {searchFolderName} and its subfolders.</p>
+                </div>
+              ) : catalogController.searchStatus === "ready" ? (
+                <div className="state-panel" role="status" aria-live="polite">
+                  <Images size={32} aria-hidden="true" />
+                  <h2>No matching images</h2>
+                  <p>
+                    No filenames in {searchFolderName} or its subfolders match “
+                    {catalogController.appliedSearch.trim() || search.trim()}”.
+                  </p>
+                  <Button onClick={() => setSearch("")}>Clear search</Button>
+                </div>
+              ) : null
             ) : state === "ready" && items.length > 0 ? (
               <>
                 <ImageGrid
@@ -594,7 +864,8 @@ export function MediaBrowserSession({
                   photosOnly={photosOnly}
                   previewCache={previewCache}
                   onOpen={open}
-                  restoreId={restoreId}
+                  restoreId={catalogController.revealFocusId ?? restoreId}
+                  onRestoreFocus={catalogController.acknowledgeRevealFocus}
                   selecting={selection.mode}
                   isSelected={selection.isSelected}
                   onToggle={selection.toggle}
@@ -726,6 +997,29 @@ export function MediaBrowserSession({
                 <p>{catalogController.notice}</p>
               </div>
             )}
+            {catalogEnabled &&
+              catalogController.reveal &&
+              (catalogController.reveal.status === "error" ||
+                catalogController.reveal.status === "missing" ||
+                catalogController.reveal.status === "budget") && (
+                <div className="catalog-banner" role="alert">
+                  <p>
+                    {catalogController.reveal.message ??
+                      (catalogController.reveal.status === "missing"
+                        ? "That photo is no longer in this folder."
+                        : catalogController.reveal.status === "budget"
+                          ? "This photo is on a later page than the search can reach."
+                          : "The next page couldn’t be loaded. Try again.")}
+                  </p>
+                  {catalogController.reveal.status === "error" && (
+                    <div className="catalog-banner-actions">
+                      <Button onClick={catalogController.retryReveal}>
+                        Retry
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             {catalogEnabled && catalogController.overlap && (
               <div className="catalog-banner" role="status">
                 <p>
@@ -807,12 +1101,41 @@ export function MediaBrowserSession({
                 </div>
               </div>
             )}
-            {catalogEnabled && totalItems > items.length && (
-              <p className="catalog-count" role="status">
-                Showing {items.length.toLocaleString()} of{" "}
-                {totalItems.toLocaleString()} images in this folder.
-              </p>
-            )}
+            {catalogEnabled &&
+              !catalogController.searchActive &&
+              totalItems > items.length && (
+                <p className="catalog-count" role="status">
+                  Showing {items.length.toLocaleString()} of{" "}
+                  {totalItems.toLocaleString()} images in this folder.
+                </p>
+              )}
+            {catalogEnabled &&
+              !catalogController.searchActive &&
+              (catalogController.browsePreviousCursor ||
+                catalogController.browseNextCursor) && (
+                <div className="search-page-footer">
+                  {catalogController.browsePreviousCursor && (
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        void catalogController.loadBrowseWindow("previous")
+                      }
+                    >
+                      Load earlier
+                    </Button>
+                  )}
+                  {catalogController.browseNextCursor && (
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        void catalogController.loadBrowseWindow("next")
+                      }
+                    >
+                      Load more
+                    </Button>
+                  )}
+                </div>
+              )}
             {selection.mode && (
               <SelectionActions
                 count={selection.count}

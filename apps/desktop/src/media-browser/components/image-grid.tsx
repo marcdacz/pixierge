@@ -55,6 +55,7 @@ const ImageTile = memo(function ImageTile({
       type="button"
       title={item.name}
       data-index={index}
+      data-item-id={item.id}
       className={`image-tile${checked ? " is-selected" : ""}`}
       aria-pressed={selecting ? checked : undefined}
       onClick={() => {
@@ -139,6 +140,7 @@ export function ImageGrid({
   onToggle = () => {},
   onBegin = () => {},
   previewCache,
+  onRestoreFocus,
 }: {
   photosOnly?: boolean;
   selecting?: boolean;
@@ -150,12 +152,16 @@ export function ImageGrid({
   onOpen: (index: number) => void;
   restoreId: string | null;
   previewCache?: PreviewCache;
+  onRestoreFocus?: (id: string) => void;
 }) {
   const [cache] = useState(() => new ThumbnailCache());
   useEffect(() => () => cache.dispose(), [cache]);
   const root = useRef<HTMLDivElement>(null),
     buttons = useRef(new Map<string, HTMLButtonElement>()),
-    frame = useRef(0);
+    frame = useRef(0),
+    pendingFocus = useRef<string | null>(null);
+  const restoreFocusCallback = useRef(onRestoreFocus);
+  restoreFocusCallback.current = onRestoreFocus;
   const [viewport, setViewport] = useState({ width: 900, height: 600, top: 0 });
   const measure = useCallback(() => {
     const n = root.current;
@@ -203,14 +209,24 @@ export function ImageGrid({
     node.scrollTop = Math.floor(anchor / layout.columns) * layout.rowHeight;
     measure();
   }, [layout.columns, layout.rowHeight, items.length, measure]);
+  /** Focus a virtualized tile only once its node is actually mounted. */
   const register = useCallback((id: string, node: HTMLButtonElement | null) => {
     if (node) buttons.current.set(id, node);
     else buttons.current.delete(id);
+    if (node && pendingFocus.current === id) {
+      pendingFocus.current = null;
+      node.focus({ preventScroll: true });
+      restoreFocusCallback.current?.(id);
+    }
   }, []);
   useLayoutEffect(() => {
-    if (!restoreId) return;
+    if (!restoreId) {
+      pendingFocus.current = null;
+      return;
+    }
     const index = items.findIndex((i) => i.id === restoreId);
     if (index < 0) return;
+    pendingFocus.current = restoreId;
     const n = root.current;
     if (!n) return;
     const y = Math.floor(index / layout.columns) * layout.rowHeight;
@@ -221,11 +237,21 @@ export function ImageGrid({
       n.scrollTop = y;
       measure();
     }
-    const id = requestAnimationFrame(() =>
-      buttons.current.get(restoreId)?.focus({ preventScroll: true }),
-    );
-    return () => cancelAnimationFrame(id);
-  }, [restoreId, items, layout.columns, layout.rowHeight, measure]);
+    const mounted = buttons.current.get(restoreId);
+    if (mounted) {
+      pendingFocus.current = null;
+      mounted.focus({ preventScroll: true });
+      restoreFocusCallback.current?.(restoreId);
+    }
+  }, [
+    restoreId,
+    items,
+    layout.columns,
+    layout.rowHeight,
+    layout.start,
+    layout.end,
+    measure,
+  ]);
   function moveFocus(event: React.KeyboardEvent) {
     const target = event.target as HTMLElement;
     const current = target.closest<HTMLButtonElement>(".image-tile");

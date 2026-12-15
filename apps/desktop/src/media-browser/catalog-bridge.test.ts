@@ -93,6 +93,164 @@ function fakeTransport(
   return { invoke, listen };
 }
 
+describe("scoped search bridge", () => {
+  it("sends the approved search_items payload and returns folder trails", async () => {
+    const invoke = vi.fn(async () => ({
+      items: [
+        {
+          id: "0193b1a4-6e55-7085-8266-708192a3b4c5",
+          folderId: "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+          name: "Mountain.JPG",
+          extension: "jpg",
+          byteSize: 204800,
+          modifiedAt: "2026-12-10T22:41:07Z",
+        },
+      ],
+      nextCursor: "cursor-2",
+      totalMatches: 2,
+      folderTrails: {
+        "0193b1a2-3b22-7d42-9f33-4d5e6f708192": [
+          { id: "0193b1a2-0a10-7c31-8e21-3c4d5e6f7a80", name: "Pictures" },
+          { id: "0193b1a2-3b22-7d42-9f33-4d5e6f708192", name: "Alpine" },
+        ],
+      },
+      revision: 7,
+    }));
+    const bridge = createCatalogBridge(
+      fakeTransport(invoke as unknown as Transport["invoke"]),
+      () => TOKEN,
+    );
+    const page = await bridge.searchItems(
+      "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+      { filenameText: "mountain", folderPattern: "Alp*" },
+      "next-token",
+      25,
+    );
+    expect(invoke).toHaveBeenCalledWith("search_items", {
+      documentToken: TOKEN,
+      folderId: "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+      filenameText: "mountain",
+      folderPattern: "Alp*",
+      limit: 25,
+      cursor: "next-token",
+    });
+    expect(page.totalMatches).toBe(2);
+    expect(
+      page.folderTrails["0193b1a2-3b22-7d42-9f33-4d5e6f708192"][1],
+    ).toEqual({
+      id: "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+      name: "Alpine",
+    });
+    expect(page.items[0].id).toBe("0193b1a4-6e55-7085-8266-708192a3b4c5");
+  });
+
+  it("omits no filter as null and uses the contract default page size", async () => {
+    const invoke = vi.fn(async () => ({
+      items: [],
+      nextCursor: null,
+      totalMatches: 0,
+      folderTrails: {},
+      revision: 7,
+    }));
+    const bridge = createCatalogBridge(
+      fakeTransport(invoke as unknown as Transport["invoke"]),
+      () => TOKEN,
+    );
+    await bridge.searchItems("0193b1a2-0a10-7c31-8e21-3c4d5e6f7a80", {
+      folderPattern: "Alp*",
+    });
+    expect(invoke).toHaveBeenCalledWith("search_items", {
+      documentToken: TOKEN,
+      folderId: "0193b1a2-0a10-7c31-8e21-3c4d5e6f7a80",
+      filenameText: null,
+      folderPattern: "Alp*",
+      limit: 100,
+      cursor: null,
+    });
+  });
+
+  it("sends the approved locate_catalog_item payload and returns adjacent window fields", async () => {
+    const invoke = vi.fn(async () => ({
+      found: true,
+      items: [
+        {
+          id: "0193b1a4-6e55-7085-8266-708192a3b4c5",
+          folderId: "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+          name: "Shared Photo 2040.jpg",
+          extension: "jpg",
+          byteSize: 2048,
+          modifiedAt: "2026-12-10T22:41:07Z",
+        },
+      ],
+      totalItems: 12004,
+      startIndex: 11000,
+      revision: 8,
+      previousCursor: "prev-token",
+      nextCursor: "next-token",
+      folderTrails: {
+        "0193b1a2-3b22-7d42-9f33-4d5e6f708192": [
+          { id: "0193b1a2-0a10-7c31-8e21-3c4d5e6f7a80", name: "Pictures" },
+        ],
+      },
+    }));
+    const bridge = createCatalogBridge(
+      fakeTransport(invoke as unknown as Transport["invoke"]),
+      () => TOKEN,
+    );
+    const window = await bridge.locateCatalogItem({
+      folderId: "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+      mode: "search",
+      filenameText: "Shared",
+      folderPattern: "Trips/*",
+      cursor: "prev-token",
+      limit: 100,
+    });
+    expect(invoke).toHaveBeenCalledWith("locate_catalog_item", {
+      documentToken: TOKEN,
+      folderId: "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+      mode: "search",
+      filenameText: "Shared",
+      folderPattern: "Trips/*",
+      itemId: null,
+      limit: 100,
+      cursor: "prev-token",
+    });
+    expect(window.found).toBe(true);
+    expect(window.startIndex).toBe(11000);
+    expect(window.totalItems).toBe(12004);
+    expect(window.previousCursor).toBe("prev-token");
+    expect(window.nextCursor).toBe("next-token");
+    expect(
+      window.folderTrails["0193b1a2-3b22-7d42-9f33-4d5e6f708192"][0].name,
+    ).toBe("Pictures");
+  });
+
+  it("surfaces a typed STALE_CURSOR rejection unchanged", async () => {
+    const invoke = vi.fn(async () => {
+      throw {
+        code: "STALE_CURSOR",
+        message: "This list changed. Reload it.",
+        retryable: true,
+      };
+    });
+    const bridge = createCatalogBridge(
+      fakeTransport(invoke as unknown as Transport["invoke"]),
+      () => TOKEN,
+    );
+    await expect(
+      bridge.searchItems(
+        "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+        { filenameText: "mountain" },
+        "stale",
+      ),
+    ).rejects.toMatchObject({
+      code: "STALE_CURSOR",
+      message: "This list changed. Reload it.",
+      retryable: true,
+    });
+  });
+});
+
 describe("scan envelopes", () => {
   it("buffers a frame that beats its own invoke, then replays it in order", () => {
     const registry = new ScanRegistry();

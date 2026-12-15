@@ -116,6 +116,45 @@ export type ListItemsPayload = {
   revision: number;
 };
 
+export type FolderTrailSegment = { id: string; name: string };
+
+export type SearchFilters = {
+  filenameText?: string | null;
+  folderPattern?: string | null;
+};
+
+export type SearchItemsPayload = {
+  items: ItemSummary[];
+  nextCursor: string | null;
+  /** Exact first-page match total for this revision; cursor pages omit it. */
+  totalMatches?: number;
+  folderTrails: Record<string, FolderTrailSegment[]>;
+  revision: number;
+};
+
+export type LocateCatalogItemRequest = {
+  folderId: string;
+  mode: "browse" | "search";
+  filenameText?: string | null;
+  folderPattern?: string | null;
+  itemId?: string | null;
+  cursor?: string | null;
+  limit?: number;
+};
+
+export type LocateCatalogItemPayload = {
+  found: boolean;
+  items: ItemSummary[];
+  totalItems: number;
+  startIndex: number;
+  revision: number;
+  previousCursor: string | null;
+  nextCursor: string | null;
+  folderTrails: Record<string, FolderTrailSegment[]>;
+};
+
+export const SEARCH_PAGE_LIMIT = 100;
+
 export type SourceView = {
   id: string;
   displayName: string;
@@ -431,6 +470,29 @@ export function createCatalogBridge(
       call<ListItemsPayload>("list_items", { folderId, limit, cursor: null }),
     listMoreItems: (folderId: string, cursor: string, limit = 500) =>
       call<ListItemsPayload>("list_items", { folderId, limit, cursor }),
+    searchItems: (
+      folderId: string,
+      filters: SearchFilters,
+      cursor: string | null = null,
+      limit = SEARCH_PAGE_LIMIT,
+    ) =>
+      call<SearchItemsPayload>("search_items", {
+        folderId,
+        filenameText: filters.filenameText ?? null,
+        folderPattern: filters.folderPattern ?? null,
+        limit,
+        cursor,
+      }),
+    locateCatalogItem: (request: LocateCatalogItemRequest) =>
+      call<LocateCatalogItemPayload>("locate_catalog_item", {
+        folderId: request.folderId,
+        mode: request.mode,
+        filenameText: request.filenameText ?? null,
+        folderPattern: request.folderPattern ?? null,
+        itemId: request.itemId ?? null,
+        limit: request.limit ?? SEARCH_PAGE_LIMIT,
+        cursor: request.cursor ?? null,
+      }),
     addLibrary: (replacementToken?: string) =>
       call<AddLibraryPayload>(
         "add_library",

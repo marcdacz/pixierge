@@ -1425,7 +1425,7 @@ describe("scan and navigation races", () => {
     });
     const { result } = renderHook(() => useCatalogSession(true, host.bridge));
     await waitFor(() => expect(result.current.phase).toBe("ready"));
-    let pendingX!: Promise<void>;
+    let pendingX!: Promise<boolean>;
     act(() => {
       pendingX = result.current.selectFolder("folder-x");
     });

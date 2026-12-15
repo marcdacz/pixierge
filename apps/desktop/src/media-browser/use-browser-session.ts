@@ -49,7 +49,7 @@ export function useBrowserSession(
     ),
     [selected, setSelected] = useState("field"),
     [size, setSize] = useState(192),
-    [search, setSearch] = useState(initialSearch),
+    [localSearch, setLocalSearch] = useState(initialSearch),
     [sidebarCollapsed, setSidebarCollapsed] = useState(initialSidebarCollapsed),
     [photosOnly, setPhotosOnly] = useState(initialPhotosOnly),
     [activeId, setActiveId] = useState<string | null>(null),
@@ -81,7 +81,10 @@ export function useBrowserSession(
     },
     [],
   );
-  const deferredSearch = useDeferredValue(search);
+  const deferredLocalSearch = useDeferredValue(localSearch);
+  const search = catalog ? catalog.search : localSearch;
+  const setSearch = catalog ? catalog.setSearch : setLocalSearch;
+  const deferredSearch = catalog ? catalog.appliedSearch : deferredLocalSearch;
   // In durable mode the catalog is the only source of folders and items. The
   // current folder is whatever catalog id the controller published; there is
   // no fixture id to fall back to, so an empty string simply selects nothing
@@ -99,13 +102,18 @@ export function useBrowserSession(
     : state;
   const errorView = catalog ? catalog.error : error;
   const items = useMemo(() => {
-    const folderIds = descendantFolderIds(libraryView.folders, selectedView);
-    const query = deferredSearch.trim().toLocaleLowerCase();
-    const list = libraryView.items.filter(
-      (i) =>
-        (selectedView === "field" || folderIds.has(i.folderId)) &&
-        (!query || i.name.toLocaleLowerCase().includes(query)),
-    );
+    let list;
+    if (catalog) {
+      list = catalog.searchActive ? catalog.searchItems : libraryView.items;
+    } else {
+      const folderIds = descendantFolderIds(libraryView.folders, selectedView);
+      const query = deferredLocalSearch.trim().toLocaleLowerCase();
+      list = libraryView.items.filter(
+        (i) =>
+          (selectedView === "field" || folderIds.has(i.folderId)) &&
+          (!query || i.name.toLocaleLowerCase().includes(query)),
+      );
+    }
     return brokenImage
       ? list.map((i, n) =>
           n === 0
@@ -117,7 +125,7 @@ export function useBrowserSession(
             : i,
         )
       : list;
-  }, [libraryView, selectedView, brokenImage, deferredSearch]);
+  }, [catalog, libraryView, selectedView, brokenImage, deferredLocalSearch]);
   const selection = useMediaSelection(items.length, initialSelection);
   // Switching library or folder in durable mode starts from a clean view:
   // no stale selection, viewer or search from the previous library. The
@@ -128,7 +136,6 @@ export function useBrowserSession(
     selection.cancel();
     setActiveId(null);
     setRestoreId(null);
-    setSearch("");
     // selection is intentionally not a dependency; it changes every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogMode, selectedView]);
@@ -209,7 +216,7 @@ export function useBrowserSession(
     releaseLocal.current = null;
     setLibrary(next);
     setSelected("field");
-    setSearch("");
+    setLocalSearch("");
     setRestoreId(null);
     setState("ready");
     notify(
@@ -313,7 +320,7 @@ export function useBrowserSession(
     setAction(null);
     setActiveId(null);
     setRestoreId(null);
-    setSearch("");
+    setLocalSearch("");
     setLibrary(undo.library);
     setSelected(undo.folder);
     setUndo(null);

@@ -10,18 +10,25 @@ import {
   readRememberedSourceId,
   rememberFolder,
   rememberSourceId,
+  SEARCH_PAGE_LIMIT,
   toMediaItem,
   type AddLibraryPayload,
   type CatalogBridge,
   type CatalogStatusPayload,
   type Conflict,
   type FolderSummary,
+  type FolderTrailSegment,
+  type ItemSummary,
   type ListFoldersPayload,
+  type ListItemsPayload,
+  type LocateCatalogItemPayload,
   type RememberedFolder,
   type RootSummary,
+  type SearchItemsPayload,
 } from "./catalog-bridge";
 import { PreviewCache } from "./catalog-preview";
-import type { Library, MediaFolder } from "./model";
+import type { Library, MediaFolder, MediaItem } from "./model";
+import { parseSearchQuery, SEARCH_DEBOUNCE_MS } from "./search-query";
 
 export type CatalogPhase =
   | "idle"
@@ -106,6 +113,108 @@ export type CatalogRecovery = {
    */
   op?: number;
 };
+
+export type SearchStatus = "idle" | "loading" | "ready" | "error";
+export type SearchPageStatus = "idle" | "loading" | "error";
+export type SearchPageDirection = "previous" | "next";
+
+export type SearchApplied = {
+  folderId: string;
+  raw: string;
+  filenameText: string | null;
+  folderPattern: string | null;
+};
+
+export type SearchReturnPoint = {
+  folderId: string;
+  query: string;
+  itemId: string;
+};
+
+export type RestoringSearch = SearchReturnPoint & { token: number };
+
+export type CatalogSearchState = {
+  items: MediaItem[];
+  trails: Record<string, FolderTrailSegment[]>;
+  /** Exact first-page total retained for the current result revision. */
+  total: number | null;
+  nextCursor: string | null;
+  previousCursor: string | null;
+  cursorKind: "search" | "locate" | null;
+  anchorItemId: string | null;
+  windowStartIndex: number;
+  revision: number | null;
+  status: SearchStatus;
+  error: string;
+  errorCode: string;
+  pageStatus: SearchPageStatus;
+  pageError: string;
+  pageDirection: SearchPageDirection;
+  applied: SearchApplied | null;
+  restoring: RestoringSearch | null;
+  /** Result item id the UI must scroll to and focus without selecting. */
+  focusItemId: string | null;
+  /** Monotonic signal used to move focus back to the search field. */
+  focusSearchRequest: number;
+  feedback: string;
+  queryError: string;
+  queryErrorCode: string;
+  stalePaused: boolean;
+};
+
+export type RevealState = {
+  targetId: string;
+  folderId: string;
+  status: "loading" | "focus" | "missing" | "budget" | "error";
+  token: number;
+  cursor?: string;
+  message?: string;
+};
+
+/** Maximum browse pages one reveal operation may read (500 rows per page). */
+export const REVEAL_PAGE_BUDGET = 100;
+/** Maximum search pages one automatic Back-to-search restore may read. */
+export const RETURN_SEARCH_PAGE_BUDGET = 20;
+/** Largest approved search page, used to shorten the automatic restore walk. */
+export const RETURN_SEARCH_PAGE_LIMIT = 500;
+/** Item-anchored locate window size; adjacent windows use the same limit. */
+export const LOCATE_PAGE_LIMIT = 100;
+/** One reload at the current revision; repeated changes stop with feedback. */
+export const MAX_STALE_RECOVERIES = 1;
+
+type OperationBudget = {
+  token: number;
+  pagesUsed: number;
+  staleRecoveries: number;
+};
+
+function emptySearch(previous?: CatalogSearchState): CatalogSearchState {
+  return {
+    items: [],
+    trails: {},
+    total: null,
+    nextCursor: null,
+    previousCursor: null,
+    cursorKind: null,
+    anchorItemId: null,
+    windowStartIndex: 0,
+    revision: null,
+    status: "idle",
+    error: "",
+    errorCode: "",
+    pageStatus: "idle",
+    pageError: "",
+    pageDirection: "next",
+    applied: null,
+    restoring: null,
+    focusItemId: null,
+    focusSearchRequest: previous?.focusSearchRequest ?? 0,
+    feedback: "",
+    queryError: "",
+    queryErrorCode: "",
+    stalePaused: false,
+  };
+}
 
 export type FolderPage = {
   folders: FolderSummary[];
@@ -363,12 +472,57 @@ export function useCatalogSession(
   cancelPending: boolean;
   canRebuildStore: boolean;
   previewCache: PreviewCache;
+  search: string;
+  setSearch: (value: string) => void;
+  appliedSearch: string;
+  searchPending: boolean;
+  searchActive: boolean;
+  searchBusy: boolean;
+  searchItems: MediaItem[];
+  searchTrails: Record<string, FolderTrailSegment[]>;
+  searchTotal: number | null;
+  searchNextCursor: string | null;
+  searchPreviousCursor: string | null;
+  searchPageDirection: SearchPageDirection;
+  searchRevision: number | null;
+  searchStatus: SearchStatus;
+  searchError: string;
+  searchErrorCode: string;
+  searchPageStatus: SearchPageStatus;
+  searchPageError: string;
+  searchApplied: SearchApplied | null;
+  searchReturn: SearchReturnPoint | null;
+  searchFocusItemId: string | null;
+  searchFocusRequest: number;
+  searchFeedback: string;
+  searchQueryError: string;
+  searchStalePaused: boolean;
+  searchRestoring: boolean;
+  reveal: RevealState | null;
+  revealFocusId: string | null;
+  loadMoreSearch: (force?: boolean) => Promise<void>;
+  loadPreviousSearch: () => Promise<void>;
+  browsePreviousCursor: string | null;
+  browseNextCursor: string | null;
+  browseStartIndex: number | null;
+  loadBrowseWindow: (direction: "previous" | "next") => Promise<void>;
+  retrySearch: () => void;
+  retrySearchPage: () => void;
+  retryReveal: () => void;
+  acknowledgeRevealFocus: (itemId: string) => void;
+  acknowledgeSearchFocus: (itemId: string) => void;
+  openSearchResultFolder: (
+    folderId: string,
+    itemId: string,
+    destination: boolean,
+  ) => void;
+  returnToSearch: () => void;
   addFolder: () => Promise<void>;
   confirmReplacement: () => Promise<void>;
   dismissReplacement: () => void;
   cancelImport: () => Promise<void>;
   retryImport: () => Promise<void>;
-  selectFolder: (folderId: string) => Promise<void>;
+  selectFolder: (folderId: string) => Promise<boolean>;
   expandFolder: (folderId: string) => Promise<void>;
   loadMoreFolders: (folderId: string) => Promise<void>;
   folderCursors: Record<string, string>;
@@ -408,6 +562,80 @@ export function useCatalogSession(
   const [folderPages, setFolderPages] = useState<Record<string, FolderPage>>(
     {},
   );
+  const [searchInput, setSearchInputState] = useState("");
+  const [appliedSearchRaw, setAppliedSearchRaw] = useState("");
+  const [searchReloadKey, setSearchReloadKey] = useState(0);
+  const [searchState, setSearchState] = useState<CatalogSearchState>(() =>
+    emptySearch(),
+  );
+  const searchStateRef = useRef<CatalogSearchState>(emptySearch());
+  const searchInputRef = useRef("");
+  const appliedSearchRawRef = useRef("");
+  const searchInputToken = useRef(0);
+  const searchLoadSeq = useRef(0);
+  const searchPageSeq = useRef(0);
+  const searchPageInFlight = useRef(false);
+  const searchSnapshotRef = useRef<{
+    state: CatalogSearchState;
+    folderId: string;
+  } | null>(null);
+  const staleReloadRef = useRef(false);
+  const [searchReturn, setSearchReturnState] =
+    useState<SearchReturnPoint | null>(null);
+  const searchReturnRef = useRef<SearchReturnPoint | null>(null);
+  const restoringToken = useRef(0);
+  const [reveal, setRevealState] = useState<RevealState | null>(null);
+  const revealRef = useRef<RevealState | null>(null);
+  const revealToken = useRef(0);
+  const pendingRevealRef = useRef<{
+    targetId: string;
+    folderId: string;
+    token: number;
+  } | null>(null);
+  const revealBudgetRef = useRef<OperationBudget | null>(null);
+  const continueRevealRef = useRef<
+    | ((
+        request: { targetId: string; folderId: string; token: number },
+        startCursor: string,
+        ticket: number,
+        sourceId: string,
+        startRevision: number,
+        generation: number,
+        budget: OperationBudget,
+      ) => Promise<void>)
+    | null
+  >(null);
+  const restoreBudgetRef = useRef<OperationBudget | null>(null);
+  const browseNextCursorRef = useRef<string | null>(null);
+  const browseGeneration = useRef(0);
+  const browseRevision = useRef<number | null>(null);
+  const [browseWindow, setBrowseWindowState] = useState<{
+    previousCursor: string | null;
+    nextCursor: string | null;
+    startIndex: number;
+    anchorItemId: string | null;
+  } | null>(null);
+  const browseWindowRef = useRef<{
+    previousCursor: string | null;
+    nextCursor: string | null;
+    startIndex: number;
+    anchorItemId: string | null;
+  } | null>(null);
+  const publishBrowseWindow = useCallback(
+    (
+      next: {
+        previousCursor: string | null;
+        nextCursor: string | null;
+        startIndex: number;
+        anchorItemId: string | null;
+      } | null,
+    ) => {
+      browseWindowRef.current = next;
+      setBrowseWindowState(next);
+    },
+    [],
+  );
+  const browseWindowOp = useRef(0);
 
   const rootsRef = useRef<RootSummary[]>([]);
   const rootRef = useRef<RootSummary | null>(null);
@@ -499,6 +727,645 @@ export function useCatalogSession(
     [],
   );
 
+  const publishSearch = useCallback(
+    (
+      next:
+        | CatalogSearchState
+        | ((previous: CatalogSearchState) => CatalogSearchState),
+    ) => {
+      const value =
+        typeof next === "function" ? next(searchStateRef.current) : next;
+      searchStateRef.current = value;
+      setSearchState(value);
+    },
+    [],
+  );
+
+  const publishReveal = useCallback(
+    (
+      next:
+        | RevealState
+        | null
+        | ((shown: RevealState | null) => RevealState | null),
+    ) => {
+      const value = typeof next === "function" ? next(revealRef.current) : next;
+      revealRef.current = value;
+      setRevealState(value);
+    },
+    [],
+  );
+
+  const publishSearchReturn = useCallback((point: SearchReturnPoint | null) => {
+    searchReturnRef.current = point;
+    setSearchReturnState(point);
+  }, []);
+
+  const invalidateSearchRequests = useCallback(() => {
+    searchLoadSeq.current += 1;
+    searchPageSeq.current += 1;
+    searchPageInFlight.current = false;
+  }, []);
+
+  const setSearch = useCallback(
+    (value: string) => {
+      if (searchInputRef.current === value) return;
+      searchInputRef.current = value;
+      searchInputToken.current += 1;
+      invalidateSearchRequests();
+      setSearchInputState(value);
+      if (searchReturnRef.current) publishSearchReturn(null);
+      if (searchStateRef.current.restoring) {
+        restoringToken.current += 1;
+        restoreBudgetRef.current = null;
+        publishSearch((previous) => ({ ...previous, restoring: null }));
+      }
+      if (!value.trim()) {
+        appliedSearchRawRef.current = "";
+        setAppliedSearchRaw("");
+        publishSearch((previous) => emptySearch(previous));
+        return;
+      }
+      if (searchStateRef.current.feedback) {
+        publishSearch((previous) => ({ ...previous, feedback: "" }));
+      }
+    },
+    [invalidateSearchRequests, publishSearch, publishSearchReturn],
+  );
+
+  // Debounce non-empty query edits; clearing takes effect immediately above.
+  useEffect(() => {
+    const raw = searchInput;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (trimmed === appliedSearchRawRef.current.trim()) {
+      if (
+        appliedSearchRawRef.current &&
+        searchStateRef.current.status === "loading"
+      ) {
+        setSearchReloadKey((key) => key + 1);
+      }
+      return;
+    }
+    const timer = setTimeout(() => {
+      appliedSearchRawRef.current = raw;
+      setAppliedSearchRaw(raw);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const failSearchLoad = useCallback(
+    (caught: unknown, request: SearchApplied) => {
+      const code =
+        caught instanceof CatalogError ? caught.code : "BRIDGE_ERROR";
+      const message = messageOf(caught);
+      if (
+        code === "INVALID_REQUEST" &&
+        searchSnapshotRef.current &&
+        searchSnapshotRef.current.folderId === request.folderId &&
+        selectedRef.current === request.folderId
+      ) {
+        const snapshot = searchSnapshotRef.current.state;
+        publishSearch((previous) => ({
+          ...snapshot,
+          restoring: previous.restoring,
+          focusItemId: previous.focusItemId,
+          focusSearchRequest: previous.focusSearchRequest,
+          queryError: message,
+          queryErrorCode: code,
+          feedback: "",
+        }));
+        return;
+      }
+      publishSearch((previous) => ({
+        ...emptySearch(previous),
+        status: "error",
+        error: message,
+        errorCode: code,
+        applied: request,
+        restoring: previous.restoring,
+        focusSearchRequest: previous.focusSearchRequest,
+      }));
+    },
+    [publishSearch],
+  );
+
+  const finishSearchRestore = useCallback(
+    (message: string, reloadPageOne = false) => {
+      if (!searchStateRef.current.restoring) return;
+      restoreBudgetRef.current = null;
+      publishSearchReturn(null);
+      if (reloadPageOne) {
+        staleReloadRef.current = true;
+      }
+      publishSearch((shown) =>
+        shown.restoring
+          ? {
+              ...emptySearch(shown),
+              status: reloadPageOne ? "loading" : shown.status,
+              applied: shown.applied,
+              restoring: null,
+              focusItemId: null,
+              focusSearchRequest: shown.focusSearchRequest + 1,
+              feedback: message,
+              stalePaused: reloadPageOne,
+            }
+          : shown,
+      );
+      notify(message);
+      if (reloadPageOne) setSearchReloadKey((key) => key + 1);
+    },
+    [notify, publishSearch, publishSearchReturn],
+  );
+
+  // First page for the applied query and selected subtree. A new query or scope
+  // invalidates any earlier request before this effect starts.
+  useEffect(() => {
+    if (!enabled) return;
+    if (!appliedSearchRaw.trim()) return;
+    if (!selected) return;
+    if (!rootRef.current) return;
+    const restoring = searchStateRef.current.restoring;
+    if (restoring && selected !== restoring.folderId) return;
+    const request: SearchApplied = {
+      ...parseSearchQuery(appliedSearchRaw),
+      folderId: selected,
+    };
+    const restoringActive = Boolean(
+      restoring &&
+      restoring.folderId === request.folderId &&
+      restoring.query.trim() === request.raw,
+    );
+    const seq = ++searchLoadSeq.current;
+    searchPageSeq.current += 1;
+    searchPageInFlight.current = false;
+    const inputToken = searchInputToken.current;
+    const previous = searchStateRef.current;
+    searchSnapshotRef.current =
+      previous.status === "ready" &&
+      previous.applied?.folderId === request.folderId
+        ? { state: previous, folderId: request.folderId }
+        : null;
+    const stalePaused = staleReloadRef.current;
+    staleReloadRef.current = false;
+    publishSearch((shown) => ({
+      ...emptySearch(shown),
+      status: "loading",
+      applied: request,
+      restoring: shown.restoring,
+      focusSearchRequest: shown.focusSearchRequest,
+      feedback: shown.feedback,
+      stalePaused,
+    }));
+    void (async () => {
+      try {
+        if (restoringActive && restoring) {
+          const located = await bridge.locateCatalogItem({
+            folderId: request.folderId,
+            mode: "search",
+            filenameText: request.filenameText,
+            folderPattern: request.folderPattern,
+            itemId: restoring.itemId,
+            limit: LOCATE_PAGE_LIMIT,
+          });
+          if (
+            !alive.current ||
+            seq !== searchLoadSeq.current ||
+            inputToken !== searchInputToken.current ||
+            selectedRef.current !== request.folderId ||
+            restoringToken.current !== restoring.token
+          )
+            return;
+          searchSnapshotRef.current = null;
+          restoreBudgetRef.current = null;
+          publishSearchReturn(null);
+          if (located.found) {
+            publishSearch((shown) => ({
+              ...shown,
+              items: located.items.map(toMediaItem),
+              trails: { ...located.folderTrails },
+              total: located.totalItems,
+              nextCursor: located.nextCursor,
+              previousCursor: located.previousCursor,
+              cursorKind: "locate",
+              anchorItemId: restoring.itemId,
+              windowStartIndex: located.startIndex,
+              revision: located.revision,
+              status: "ready",
+              error: "",
+              errorCode: "",
+              pageStatus: "idle",
+              pageError: "",
+              applied: request,
+              queryError: "",
+              queryErrorCode: "",
+              restoring: null,
+              focusItemId: restoring.itemId,
+            }));
+            return;
+          }
+          // The target no longer belongs to this query/scope at the current
+          // revision: load the refreshed first page and keep it visible.
+          const first = await bridge.searchItems(
+            request.folderId,
+            {
+              filenameText: request.filenameText,
+              folderPattern: request.folderPattern,
+            },
+            null,
+            SEARCH_PAGE_LIMIT,
+          );
+          if (
+            !alive.current ||
+            seq !== searchLoadSeq.current ||
+            inputToken !== searchInputToken.current ||
+            selectedRef.current !== request.folderId ||
+            restoringToken.current !== restoring.token
+          )
+            return;
+          const missingMessage =
+            "This photo is no longer in the search results.";
+          publishSearch((shown) => ({
+            ...shown,
+            items: first.items.map(toMediaItem),
+            trails: { ...first.folderTrails },
+            total: first.totalMatches ?? located.totalItems,
+            nextCursor: first.nextCursor,
+            previousCursor: null,
+            cursorKind: "search",
+            anchorItemId: null,
+            windowStartIndex: 0,
+            revision: first.revision,
+            status: "ready",
+            error: "",
+            errorCode: "",
+            pageStatus: "idle",
+            pageError: "",
+            applied: request,
+            queryError: "",
+            queryErrorCode: "",
+            restoring: null,
+            focusItemId: null,
+            focusSearchRequest: shown.focusSearchRequest + 1,
+            feedback: missingMessage,
+          }));
+          notify(missingMessage);
+          return;
+        }
+        const page = await bridge.searchItems(
+          request.folderId,
+          {
+            filenameText: request.filenameText,
+            folderPattern: request.folderPattern,
+          },
+          null,
+          SEARCH_PAGE_LIMIT,
+        );
+        if (
+          !alive.current ||
+          seq !== searchLoadSeq.current ||
+          inputToken !== searchInputToken.current ||
+          selectedRef.current !== request.folderId
+        )
+          return;
+        publishSearch((shown) => ({
+          ...shown,
+          items: page.items.map(toMediaItem),
+          trails: { ...page.folderTrails },
+          total: page.totalMatches ?? 0,
+          nextCursor: page.nextCursor,
+          previousCursor: null,
+          cursorKind: "search",
+          anchorItemId: null,
+          windowStartIndex: 0,
+          revision: page.revision,
+          status: "ready",
+          error: "",
+          errorCode: "",
+          pageStatus: "idle",
+          pageError: "",
+          pageDirection: "next",
+          applied: request,
+          queryError: "",
+          queryErrorCode: "",
+        }));
+        searchSnapshotRef.current = null;
+      } catch (caught) {
+        if (
+          !alive.current ||
+          seq !== searchLoadSeq.current ||
+          inputToken !== searchInputToken.current ||
+          selectedRef.current !== request.folderId
+        )
+          return;
+        failSearchLoad(caught, request);
+      }
+    })();
+  }, [
+    appliedSearchRaw,
+    bridge,
+    enabled,
+    failSearchLoad,
+    finishSearchRestore,
+    publishSearch,
+    searchReloadKey,
+    selected,
+  ]);
+
+  const loadSearchWindow = useCallback(
+    async (direction: SearchPageDirection, force = false) => {
+      const current = searchStateRef.current;
+      const cursor =
+        direction === "previous" ? current.previousCursor : current.nextCursor;
+      if (!current.applied || !cursor) return;
+      if (!force && current.pageStatus !== "idle") return;
+      if (searchPageInFlight.current) return;
+      const kind = current.cursorKind ?? "search";
+      const applied = current.applied;
+      const loadSeq = searchLoadSeq.current;
+      const inputToken = searchInputToken.current;
+      const seq = ++searchPageSeq.current;
+      searchPageInFlight.current = true;
+      publishSearch((shown) => ({
+        ...shown,
+        pageStatus: "loading",
+        pageError: "",
+        pageDirection: direction,
+      }));
+      let stale = false;
+      try {
+        if (kind === "locate") {
+          const located = await bridge.locateCatalogItem({
+            folderId: applied.folderId,
+            mode: "search",
+            filenameText: applied.filenameText,
+            folderPattern: applied.folderPattern,
+            cursor,
+            limit: LOCATE_PAGE_LIMIT,
+          });
+          if (
+            !alive.current ||
+            seq !== searchPageSeq.current ||
+            loadSeq !== searchLoadSeq.current ||
+            inputToken !== searchInputToken.current ||
+            selectedRef.current !== applied.folderId
+          )
+            return;
+          if (
+            !located.found ||
+            (searchStateRef.current.revision !== null &&
+              located.revision !== searchStateRef.current.revision)
+          ) {
+            stale = true;
+          } else {
+            publishSearch((shown) => ({
+              ...shown,
+              items: located.items.map(toMediaItem),
+              trails: { ...located.folderTrails },
+              total: located.totalItems,
+              nextCursor: located.nextCursor,
+              previousCursor: located.previousCursor,
+              cursorKind: "locate",
+              anchorItemId: shown.anchorItemId,
+              windowStartIndex: located.startIndex,
+              revision: located.revision,
+              pageStatus: "idle",
+              pageError: "",
+              stalePaused: false,
+            }));
+          }
+        } else {
+          const page = await bridge.searchItems(
+            applied.folderId,
+            {
+              filenameText: applied.filenameText,
+              folderPattern: applied.folderPattern,
+            },
+            cursor,
+            SEARCH_PAGE_LIMIT,
+          );
+          if (
+            !alive.current ||
+            seq !== searchPageSeq.current ||
+            loadSeq !== searchLoadSeq.current ||
+            inputToken !== searchInputToken.current ||
+            selectedRef.current !== applied.folderId
+          )
+            return;
+          if (
+            searchStateRef.current.revision !== null &&
+            page.revision !== searchStateRef.current.revision
+          ) {
+            stale = true;
+          } else {
+            publishSearch((shown) => {
+              const seen = new Set(shown.items.map((entry) => entry.id));
+              const nextItems = [...shown.items];
+              for (const row of page.items) {
+                if (seen.has(row.id)) continue;
+                seen.add(row.id);
+                nextItems.push(toMediaItem(row));
+              }
+              return {
+                ...shown,
+                items: nextItems,
+                trails: { ...shown.trails, ...page.folderTrails },
+                nextCursor: page.nextCursor,
+                pageStatus: "idle",
+                pageError: "",
+                stalePaused: false,
+              };
+            });
+          }
+        }
+      } catch (caught) {
+        if (
+          !alive.current ||
+          seq !== searchPageSeq.current ||
+          loadSeq !== searchLoadSeq.current ||
+          inputToken !== searchInputToken.current ||
+          selectedRef.current !== applied.folderId
+        )
+          return;
+        if (caught instanceof CatalogError && caught.code === "STALE_CURSOR") {
+          stale = true;
+        } else {
+          publishSearch((shown) => ({
+            ...shown,
+            pageStatus: "error",
+            pageError: messageOf(caught),
+          }));
+          return;
+        }
+      } finally {
+        if (seq === searchPageSeq.current) {
+          searchPageInFlight.current = false;
+        }
+      }
+      if (!stale) return;
+      const anchorId = current.anchorItemId;
+      if (kind === "locate" && anchorId) {
+        // Retain the original item anchor across a stale adjacent window:
+        // re-locate just that ID once at the current revision, then keep its
+        // adjacent windows. Only an absent ID falls back to refreshed page one
+        // with missing-item feedback.
+        searchPageInFlight.current = true;
+        const contextLive = () =>
+          alive.current &&
+          seq === searchPageSeq.current &&
+          loadSeq === searchLoadSeq.current &&
+          inputToken === searchInputToken.current &&
+          selectedRef.current === applied.folderId;
+        try {
+          const relocated = await bridge.locateCatalogItem({
+            folderId: applied.folderId,
+            mode: "search",
+            filenameText: applied.filenameText,
+            folderPattern: applied.folderPattern,
+            itemId: anchorId,
+            limit: LOCATE_PAGE_LIMIT,
+          });
+          if (!contextLive()) return;
+          if (relocated.found) {
+            publishSearch((shown) => ({
+              ...shown,
+              items: relocated.items.map(toMediaItem),
+              trails: { ...relocated.folderTrails },
+              total: relocated.totalItems,
+              nextCursor: relocated.nextCursor,
+              previousCursor: relocated.previousCursor,
+              cursorKind: "locate",
+              anchorItemId: anchorId,
+              windowStartIndex: relocated.startIndex,
+              revision: relocated.revision,
+              status: "ready",
+              pageStatus: "idle",
+              pageError: "",
+              stalePaused: false,
+              feedback: "",
+              focusItemId: anchorId,
+            }));
+            return;
+          }
+          const first = await bridge.searchItems(
+            applied.folderId,
+            {
+              filenameText: applied.filenameText,
+              folderPattern: applied.folderPattern,
+            },
+            null,
+            SEARCH_PAGE_LIMIT,
+          );
+          if (!contextLive()) return;
+          const missingMessage =
+            "This photo is no longer in the search results.";
+          publishSearch((shown) => ({
+            ...emptySearch(shown),
+            items: first.items.map(toMediaItem),
+            trails: { ...first.folderTrails },
+            total: first.totalMatches ?? relocated.totalItems,
+            nextCursor: first.nextCursor,
+            previousCursor: null,
+            cursorKind: "search",
+            anchorItemId: null,
+            windowStartIndex: 0,
+            revision: first.revision,
+            status: "ready",
+            error: "",
+            errorCode: "",
+            pageStatus: "idle",
+            pageError: "",
+            pageDirection: "next",
+            applied,
+            queryError: "",
+            queryErrorCode: "",
+            focusItemId: null,
+            focusSearchRequest: shown.focusSearchRequest + 1,
+            feedback: missingMessage,
+          }));
+          notify(missingMessage);
+          return;
+        } catch (caught) {
+          if (!contextLive()) return;
+          publishSearch((shown) => ({
+            ...shown,
+            pageStatus: "error",
+            pageError: messageOf(caught),
+          }));
+          return;
+        } finally {
+          if (seq === searchPageSeq.current) {
+            searchPageInFlight.current = false;
+          }
+        }
+      }
+      // A stale non-anchored cursor is never retried. Discard the mixed-revision
+      // window and reload page one at the current revision; auto-paging pauses
+      // until the user asks for another page.
+      searchPageInFlight.current = false;
+      searchPageSeq.current += 1;
+      staleReloadRef.current = true;
+      const refreshedMessage = "Library changed. Results refreshed.";
+      publishSearch((shown) => ({
+        ...emptySearch(shown),
+        status: "loading",
+        applied: shown.applied,
+        restoring: shown.restoring,
+        focusSearchRequest: shown.focusSearchRequest,
+        feedback: refreshedMessage,
+        stalePaused: true,
+      }));
+      notify(refreshedMessage);
+      setSearchReloadKey((key) => key + 1);
+    },
+    [bridge, notify, publishSearch],
+  );
+
+  const loadMoreSearch = useCallback(
+    (force = false) => loadSearchWindow("next", force),
+    [loadSearchWindow],
+  );
+
+  const loadPreviousSearch = useCallback(
+    () => loadSearchWindow("previous", false),
+    [loadSearchWindow],
+  );
+
+  const retrySearch = useCallback(() => {
+    searchSnapshotRef.current = null;
+    staleReloadRef.current = false;
+    const restoring = searchStateRef.current.restoring;
+    if (restoring) {
+      restoreBudgetRef.current = {
+        token: restoring.token,
+        pagesUsed: 0,
+        staleRecoveries: 0,
+      };
+    }
+    publishSearch((previous) => ({
+      ...emptySearch(previous),
+      status: "loading",
+      applied: previous.applied,
+      restoring: previous.restoring,
+      focusSearchRequest: previous.focusSearchRequest,
+    }));
+    setSearchReloadKey((key) => key + 1);
+  }, [publishSearch]);
+
+  const retrySearchPage = useCallback(() => {
+    void loadSearchWindow(searchStateRef.current.pageDirection, true);
+  }, [loadSearchWindow]);
+
+  const acknowledgeSearchFocus = useCallback(
+    (itemId: string) => {
+      publishSearch((previous) =>
+        previous.focusItemId === itemId
+          ? { ...previous, focusItemId: null }
+          : previous,
+      );
+    },
+    [publishSearch],
+  );
+
   const loadRoot = useCallback(
     async (summary: RootSummary) => {
       // Only the newest load may publish: a switch made while an earlier read
@@ -565,6 +1432,9 @@ export function useCatalogSession(
         setSelected(restored.folderId);
         selectedRef.current = restored.folderId;
         setTotalItems(itemsPage.totalItems);
+        browseNextCursorRef.current = itemsPage.nextCursor;
+        browseRevision.current = itemsPage.revision;
+        browseGeneration.current += 1;
         publishPages(restored.pages);
         setLibrary({
           folders: libraryFolders(rootsRef.current, restored.pages),
@@ -726,6 +1596,7 @@ export function useCatalogSession(
         setRoot(null);
         rootRef.current = null;
         setLibrary(EMPTY);
+        browseNextCursorRef.current = null;
         setPhase("empty");
         return;
       }
@@ -837,13 +1708,42 @@ export function useCatalogSession(
         const epoch = ++folderEpoch.current;
         folderLoading.current.clear();
         const folder = selectedRef.current || fresh.rootFolderId;
+        const anchored = browseWindowRef.current?.anchorItemId ?? null;
+        const anchoredWindowOp = browseWindowOp.current;
+        const searchVisible = Boolean(
+          searchStateRef.current.applied || searchInputRef.current.trim(),
+        );
         // Keep the restored/expanded ancestor chain visible after an import;
         // the branch walk follows cursors only where the chain needs it.
         const ancestors =
           folderAncestors(folderPagesRef.current, fresh.rootFolderId, folder) ??
           [];
         const rootPage = await bridge.listFolders(fresh.sourceId);
-        const itemsPage = await bridge.listItems(folder);
+        let itemsPage: ListItemsPayload;
+        let locatedWindow: LocateCatalogItemPayload | null = null;
+        let anchorMissing = false;
+        if (anchored) {
+          const located = await bridge.locateCatalogItem({
+            folderId: folder,
+            mode: "browse",
+            itemId: anchored,
+            limit: LOCATE_PAGE_LIMIT,
+          });
+          if (located.found) {
+            locatedWindow = located;
+            itemsPage = {
+              items: located.items,
+              nextCursor: located.nextCursor,
+              totalItems: located.totalItems,
+              revision: located.revision,
+            };
+          } else {
+            anchorMissing = true;
+            itemsPage = await bridge.listItems(folder);
+          }
+        } else {
+          itemsPage = await bridge.listItems(folder);
+        }
         const basePages: Record<string, FolderPage> = {
           [fresh.rootFolderId]: {
             folders: rootPage.folders,
@@ -875,6 +1775,12 @@ export function useCatalogSession(
           retainAcrossHandoff();
           return;
         }
+        if (anchored && anchoredWindowOp !== browseWindowOp.current) {
+          // A new adjacent-window action owns the browse controls now; it
+          // resolves revision staleness itself instead of republishing a
+          // second stale refresh response.
+          return;
+        }
         setRoot(fresh);
         rootRef.current = fresh;
         publishPages(pages);
@@ -883,6 +1789,91 @@ export function useCatalogSession(
           items: itemsPage.items.map(toMediaItem),
         });
         setTotalItems(itemsPage.totalItems);
+        browseNextCursorRef.current = itemsPage.nextCursor;
+        browseRevision.current = itemsPage.revision;
+        browseGeneration.current += 1;
+        const generation = browseGeneration.current;
+        // Rows and adjacent controls are replaced together on refresh, so no
+        // control can submit a cursor from the superseded window.
+        publishBrowseWindow(
+          locatedWindow
+            ? {
+                previousCursor: locatedWindow.previousCursor,
+                nextCursor: locatedWindow.nextCursor,
+                startIndex: locatedWindow.startIndex,
+                anchorItemId: anchored,
+              }
+            : null,
+        );
+        if (anchored) {
+          if (locatedWindow && !searchVisible) {
+            if (locatedWindow.items.some((entry) => entry.id === anchored)) {
+              publishReveal({
+                targetId: anchored,
+                folderId: folder,
+                token: revealToken.current,
+                status: "focus",
+              });
+            }
+          } else if (anchorMissing && !searchVisible) {
+            publishReveal({
+              targetId: anchored,
+              folderId: folder,
+              token: revealToken.current,
+              status: "missing",
+              message: "That photo is no longer in this folder.",
+            });
+          }
+        }
+        // A refresh that replaces the grid also cancels any in-flight browse
+        // continuation; a reveal owned by this folder resumes from refreshed
+        // page one at the new revision instead of appending old rows.
+        const activeReveal = revealRef.current;
+        if (
+          !anchored &&
+          activeReveal &&
+          activeReveal.status === "loading" &&
+          activeReveal.folderId === folder &&
+          activeReveal.token === revealToken.current
+        ) {
+          const revealBudget = revealBudgetRef.current;
+          if (
+            itemsPage.items.some((entry) => entry.id === activeReveal.targetId)
+          ) {
+            publishReveal({ ...activeReveal, status: "focus" });
+          } else if (!itemsPage.nextCursor) {
+            publishReveal({
+              ...activeReveal,
+              status: "missing",
+              message: "That photo is no longer in this folder.",
+            });
+          } else if (
+            !revealBudget ||
+            revealBudget.token !== activeReveal.token ||
+            revealBudget.pagesUsed >= REVEAL_PAGE_BUDGET
+          ) {
+            publishReveal({
+              ...activeReveal,
+              status: "budget",
+              message: `Stopped after checking ${REVEAL_PAGE_BUDGET} pages. The photo may be later in this folder.`,
+            });
+          } else {
+            revealBudget.pagesUsed += 1;
+            void continueRevealRef.current?.(
+              {
+                targetId: activeReveal.targetId,
+                folderId: activeReveal.folderId,
+                token: activeReveal.token,
+              },
+              itemsPage.nextCursor,
+              selectionTicket.current,
+              fresh.sourceId,
+              itemsPage.revision,
+              generation,
+              revealBudget,
+            );
+          }
+        }
         // The phase was decided when the folder was loaded (before its first
         // import, when it was still empty). The terminal refresh is the first
         // point where the persisted counts are authoritative, so it must also
@@ -1248,13 +2239,181 @@ export function useCatalogSession(
     if (current) await startScan(current.sourceId);
   }, [startScan]);
 
+  const continueReveal = useCallback(
+    async (
+      request: { targetId: string; folderId: string; token: number },
+      startCursor: string,
+      ticket: number,
+      sourceId: string,
+      startRevision: number,
+      generation: number,
+      budget: OperationBudget,
+    ) => {
+      let cursor: string | null = startCursor;
+      let revision = startRevision;
+      const contextLive = () =>
+        alive.current &&
+        request.token === revealToken.current &&
+        ticket === selectionTicket.current &&
+        selectedRef.current === request.folderId &&
+        rootRef.current?.sourceId === sourceId &&
+        generation === browseGeneration.current &&
+        revision === browseRevision.current;
+      const missing = () =>
+        publishReveal({
+          ...request,
+          status: "missing",
+          message: "That photo is no longer in this folder.",
+        });
+      const budgetExceeded = () =>
+        publishReveal({
+          ...request,
+          status: "budget",
+          message: `Stopped after checking ${REVEAL_PAGE_BUDGET} pages. The photo may be later in this folder.`,
+        });
+      const staleExhausted = () =>
+        publishReveal({
+          ...request,
+          status: "error",
+          message:
+            "The library kept changing while finding that photo. Try again.",
+        });
+      const recoverFromStale = async (): Promise<boolean> => {
+        if (!contextLive()) return false;
+        if (budget.staleRecoveries >= MAX_STALE_RECOVERIES) {
+          staleExhausted();
+          return false;
+        }
+        if (budget.pagesUsed >= REVEAL_PAGE_BUDGET) {
+          budgetExceeded();
+          return false;
+        }
+        budget.pagesUsed += 1;
+        budget.staleRecoveries += 1;
+        try {
+          const fresh = await bridge.listItems(request.folderId);
+          if (!contextLive()) return false;
+          revision = fresh.revision;
+          browseRevision.current = fresh.revision;
+          setLibrary((previous) => ({
+            ...previous,
+            items: fresh.items.map(toMediaItem),
+          }));
+          setTotalItems(fresh.totalItems);
+          browseNextCursorRef.current = fresh.nextCursor;
+          if (fresh.items.some((entry) => entry.id === request.targetId)) {
+            publishReveal({ ...request, status: "focus" });
+            return false;
+          }
+          if (!fresh.nextCursor) {
+            missing();
+            return false;
+          }
+          cursor = fresh.nextCursor;
+          return true;
+        } catch (inner) {
+          if (!contextLive()) return false;
+          publishReveal({
+            ...request,
+            status: "error",
+            message: messageOf(inner),
+          });
+          return false;
+        }
+      };
+      while (cursor) {
+        if (!contextLive()) return;
+        if (budget.pagesUsed >= REVEAL_PAGE_BUDGET) {
+          budgetExceeded();
+          return;
+        }
+        budget.pagesUsed += 1;
+        publishReveal({ ...request, status: "loading", cursor });
+        let page;
+        try {
+          page = await bridge.listMoreItems(request.folderId, cursor, 500);
+        } catch (caught) {
+          if (!contextLive()) return;
+          if (
+            caught instanceof CatalogError &&
+            caught.code === "STALE_CURSOR"
+          ) {
+            if (await recoverFromStale()) continue;
+            return;
+          }
+          publishReveal({
+            ...request,
+            status: "error",
+            cursor,
+            message: messageOf(caught),
+          });
+          return;
+        }
+        if (!contextLive()) return;
+        if (page.revision !== revision) {
+          if (await recoverFromStale()) continue;
+          return;
+        }
+        setLibrary((previous) => {
+          const seen = new Set(previous.items.map((entry) => entry.id));
+          const nextItems = [...previous.items];
+          for (const row of page.items) {
+            if (seen.has(row.id)) continue;
+            seen.add(row.id);
+            nextItems.push(toMediaItem(row));
+          }
+          return { ...previous, items: nextItems };
+        });
+        setTotalItems(page.totalItems);
+        browseNextCursorRef.current = page.nextCursor;
+        if (page.items.some((entry) => entry.id === request.targetId)) {
+          publishReveal({ ...request, status: "focus" });
+          return;
+        }
+        if (!page.nextCursor) {
+          missing();
+          return;
+        }
+        cursor = page.nextCursor;
+      }
+    },
+    [bridge, publishReveal],
+  );
+  continueRevealRef.current = continueReveal;
+
   const selectFolder = useCallback(
     async (folderId: string) => {
       const current = rootRef.current;
-      if (!current) return;
+      if (!current) return false;
+      const pendingReveal = pendingRevealRef.current;
+      pendingRevealRef.current = null;
+      const requestedReveal =
+        pendingReveal && pendingReveal.folderId === folderId
+          ? pendingReveal
+          : null;
+      if (!requestedReveal) {
+        revealToken.current += 1;
+        revealBudgetRef.current = null;
+        if (revealRef.current) publishReveal(null);
+      } else {
+        revealBudgetRef.current = {
+          token: requestedReveal.token,
+          pagesUsed: 0,
+          staleRecoveries: 0,
+        };
+        publishReveal({ ...requestedReveal, status: "loading" });
+      }
+      const restoringNow = searchStateRef.current.restoring;
+      if (restoringNow && restoringNow.folderId !== folderId) {
+        restoringToken.current += 1;
+        restoreBudgetRef.current = null;
+        publishSearch((previous) => ({ ...previous, restoring: null }));
+      }
       // Only the latest click may publish its items, even when an older read
       // answers last.
       const ticket = ++selectionTicket.current;
+      browseGeneration.current += 1;
+      browseWindowOp.current += 1;
       const otherRoot = rootsRef.current.find(
         (entry) =>
           entry.rootFolderId === folderId &&
@@ -1291,11 +2450,11 @@ export function useCatalogSession(
             }
           }
         })();
-        return;
+        return true;
       }
       // The selected folder is always the catalog id the caller named; an
       // empty id is not a folder and never becomes a selection.
-      if (!folderId) return;
+      if (!folderId) return false;
       const op = ++folderOp.current;
       // A deliberate switch owns the banner from here: whatever a previous
       // folder read reports later is stale and must not replace it.
@@ -1307,16 +2466,72 @@ export function useCatalogSession(
       // the folder it can still see.
       pendingSelection.current = ticket;
       try {
-        const page = await bridge.listItems(folderId);
-        if (
-          !alive.current ||
-          rootRef.current?.sourceId !== current.sourceId ||
-          ticket !== selectionTicket.current
-        )
-          return;
+        let page: ListItemsPayload;
+        let locatedWindow: LocateCatalogItemPayload | null = null;
+        let revealMissing = false;
+        if (requestedReveal) {
+          const located = await bridge.locateCatalogItem({
+            folderId,
+            mode: "browse",
+            itemId: requestedReveal.targetId,
+            limit: LOCATE_PAGE_LIMIT,
+          });
+          if (
+            !alive.current ||
+            rootRef.current?.sourceId !== current.sourceId ||
+            ticket !== selectionTicket.current
+          )
+            return false;
+          if (located.found) {
+            locatedWindow = located;
+            page = {
+              items: located.items,
+              nextCursor: located.nextCursor,
+              totalItems: located.totalItems,
+              revision: located.revision,
+            };
+          } else {
+            // The exact id no longer belongs here: show the refreshed first
+            // page and announce the missing photo instead of focusing another
+            // item with the same name.
+            revealMissing = true;
+            page = await bridge.listItems(folderId);
+            if (
+              !alive.current ||
+              rootRef.current?.sourceId !== current.sourceId ||
+              ticket !== selectionTicket.current
+            )
+              return false;
+          }
+        } else {
+          page = await bridge.listItems(folderId);
+          if (
+            !alive.current ||
+            rootRef.current?.sourceId !== current.sourceId ||
+            ticket !== selectionTicket.current
+          )
+            return false;
+        }
+        if (folderId !== selectedRef.current) {
+          // Only a scope change invalidates a pending search load; selecting
+          // the current folder or a failed navigation must not strand it.
+          invalidateSearchRequests();
+        }
         setSelected(folderId);
         selectedRef.current = folderId;
         setTotalItems(page.totalItems);
+        browseNextCursorRef.current = page.nextCursor;
+        browseRevision.current = page.revision;
+        publishBrowseWindow(
+          locatedWindow
+            ? {
+                previousCursor: locatedWindow.previousCursor,
+                nextCursor: locatedWindow.nextCursor,
+                startIndex: locatedWindow.startIndex,
+                anchorItemId: requestedReveal?.targetId ?? null,
+              }
+            : null,
+        );
         // Browsing stays available during an import: a folder page that has
         // rows must leave the pre-import empty phase behind.
         setPhase(
@@ -1326,6 +2541,17 @@ export function useCatalogSession(
           ...previous,
           items: page.items.map(toMediaItem),
         }));
+        if (requestedReveal) {
+          if (locatedWindow) {
+            publishReveal({ ...requestedReveal, status: "focus" });
+          } else if (revealMissing) {
+            publishReveal({
+              ...requestedReveal,
+              status: "missing",
+              message: "That photo is no longer in this folder.",
+            });
+          }
+        }
         // A folder's direct children are loaded only when it is selected or
         // expanded, so a children-only folder can offer its real subfolders.
         await ensureChildren(folderId);
@@ -1339,7 +2565,7 @@ export function useCatalogSession(
           !live ||
           live.sourceId !== current.sourceId
         ) {
-          return;
+          return false;
         }
         if (folderId === live.rootFolderId) {
           clearRememberedFolder();
@@ -1357,7 +2583,22 @@ export function useCatalogSession(
             });
           }
         }
+        return true;
       } catch (caught) {
+        if (
+          requestedReveal &&
+          alive.current &&
+          ticket === selectionTicket.current &&
+          rootRef.current?.sourceId === current.sourceId
+        ) {
+          revealBudgetRef.current = null;
+          publishReveal({
+            ...requestedReveal,
+            status: "error",
+            message: messageOf(caught),
+          });
+          return false;
+        }
         if (
           alive.current &&
           ticket === selectionTicket.current &&
@@ -1374,6 +2615,7 @@ export function useCatalogSession(
             op,
           });
         }
+        return false;
       } finally {
         // Release ownership only for this selection: a newer one has already
         // claimed it. A refresh that queued behind the settled selection now
@@ -1384,8 +2626,302 @@ export function useCatalogSession(
         }
       }
     },
-    [applyStatus, bridge, flushDeferredRefresh, loadRoot, publishRecovery],
+    [
+      applyStatus,
+      bridge,
+      flushDeferredRefresh,
+      invalidateSearchRequests,
+      loadRoot,
+      publishBrowseWindow,
+      publishRecovery,
+      publishReveal,
+      publishSearch,
+    ],
   );
+
+  const loadBrowseWindow = useCallback(
+    async (direction: "previous" | "next") => {
+      const current = rootRef.current;
+      const folderId = selectedRef.current;
+      const shown = browseWindowRef.current;
+      const cursor =
+        direction === "previous" ? shown?.previousCursor : shown?.nextCursor;
+      const anchorId = shown?.anchorItemId ?? null;
+      if (!current || !folderId || !cursor) return;
+      const op = ++browseWindowOp.current;
+      const ticket = selectionTicket.current;
+      const generation = browseGeneration.current;
+      const contextLive = () =>
+        alive.current &&
+        op === browseWindowOp.current &&
+        ticket === selectionTicket.current &&
+        selectedRef.current === folderId &&
+        rootRef.current?.sourceId === current.sourceId &&
+        generation === browseGeneration.current;
+      const recoverAnchor = async () => {
+        // Remove obsolete adjacent controls immediately; rows and replacement
+        // controls then publish together once the single re-locate settles.
+        publishBrowseWindow(null);
+        if (!anchorId) {
+          notify("Library changed. Reloaded this folder.");
+          void selectFolder(folderId);
+          return;
+        }
+        try {
+          const relocated = await bridge.locateCatalogItem({
+            folderId,
+            mode: "browse",
+            itemId: anchorId,
+            limit: LOCATE_PAGE_LIMIT,
+          });
+          if (!contextLive()) return;
+          if (relocated.found) {
+            browseNextCursorRef.current = relocated.nextCursor;
+            browseRevision.current = relocated.revision;
+            publishBrowseWindow({
+              previousCursor: relocated.previousCursor,
+              nextCursor: relocated.nextCursor,
+              startIndex: relocated.startIndex,
+              anchorItemId: anchorId,
+            });
+            setTotalItems(relocated.totalItems);
+            setLibrary((previous) => ({
+              ...previous,
+              items: relocated.items.map(toMediaItem),
+            }));
+            if (relocated.items.some((entry) => entry.id === anchorId)) {
+              publishReveal({
+                targetId: anchorId,
+                folderId,
+                token: revealToken.current,
+                status: "focus",
+              });
+            }
+            return;
+          }
+          const first = await bridge.listItems(folderId);
+          if (!contextLive()) return;
+          browseNextCursorRef.current = first.nextCursor;
+          browseRevision.current = first.revision;
+          publishBrowseWindow(null);
+          setTotalItems(first.totalItems);
+          setLibrary((previous) => ({
+            ...previous,
+            items: first.items.map(toMediaItem),
+          }));
+          publishReveal({
+            targetId: anchorId,
+            folderId,
+            token: revealToken.current,
+            status: "missing",
+            message: "That photo is no longer in this folder.",
+          });
+        } catch (caught) {
+          if (!contextLive()) return;
+          publishRecovery({
+            kind: "folder",
+            folderId,
+            read: "items",
+            sourceId: current.sourceId,
+            message: messageOf(caught),
+            op: ++folderOp.current,
+          });
+        }
+      };
+      try {
+        const located = await bridge.locateCatalogItem({
+          folderId,
+          mode: "browse",
+          cursor,
+          limit: LOCATE_PAGE_LIMIT,
+        });
+        if (!contextLive()) return;
+        if (
+          !located.found ||
+          (browseRevision.current !== null &&
+            located.revision !== browseRevision.current)
+        ) {
+          await recoverAnchor();
+          return;
+        }
+        browseNextCursorRef.current = located.nextCursor;
+        browseRevision.current = located.revision;
+        publishBrowseWindow({
+          previousCursor: located.previousCursor,
+          nextCursor: located.nextCursor,
+          startIndex: located.startIndex,
+          anchorItemId: anchorId,
+        });
+        setTotalItems(located.totalItems);
+        setLibrary((previous) => ({
+          ...previous,
+          items: located.items.map(toMediaItem),
+        }));
+      } catch (caught) {
+        if (!contextLive()) return;
+        if (caught instanceof CatalogError && caught.code === "STALE_CURSOR") {
+          await recoverAnchor();
+          return;
+        }
+        publishRecovery({
+          kind: "folder",
+          folderId,
+          read: "items",
+          sourceId: current.sourceId,
+          message: messageOf(caught),
+          op: ++folderOp.current,
+        });
+      }
+    },
+    [
+      bridge,
+      notify,
+      publishBrowseWindow,
+      publishRecovery,
+      publishReveal,
+      selectFolder,
+    ],
+  );
+
+  const retryReveal = useCallback(() => {
+    const shown = revealRef.current;
+    if (!shown || shown.status !== "error") return;
+    const current = rootRef.current;
+    if (!current) return;
+    if (!shown.cursor || selectedRef.current !== shown.folderId) {
+      pendingRevealRef.current = {
+        targetId: shown.targetId,
+        folderId: shown.folderId,
+        token: shown.token,
+      };
+      publishReveal({ ...shown, status: "loading" });
+      void selectFolder(shown.folderId);
+      return;
+    }
+    const revision = browseRevision.current;
+    if (revision === null) return;
+    const budget: OperationBudget = {
+      token: shown.token,
+      pagesUsed: 0,
+      staleRecoveries: 0,
+    };
+    revealBudgetRef.current = budget;
+    void continueReveal(
+      {
+        targetId: shown.targetId,
+        folderId: shown.folderId,
+        token: shown.token,
+      },
+      shown.cursor,
+      selectionTicket.current,
+      current.sourceId,
+      revision,
+      browseGeneration.current,
+      budget,
+    );
+  }, [continueReveal, publishReveal, selectFolder]);
+
+  const acknowledgeRevealFocus = useCallback(
+    (itemId: string) => {
+      publishReveal((shown) =>
+        shown && shown.status === "focus" && shown.targetId === itemId
+          ? null
+          : shown,
+      );
+    },
+    [publishReveal],
+  );
+
+  const openSearchResultFolder = useCallback(
+    (folderId: string, itemId: string, destination: boolean) => {
+      const scope = selectedRef.current;
+      const applied = searchStateRef.current.applied;
+      if (
+        !scope ||
+        !applied ||
+        applied.folderId !== scope ||
+        !applied.raw.trim()
+      )
+        return;
+      publishSearchReturn({
+        folderId: applied.folderId,
+        query: applied.raw,
+        itemId,
+      });
+      searchInputRef.current = "";
+      searchInputToken.current += 1;
+      setSearchInputState("");
+      appliedSearchRawRef.current = "";
+      setAppliedSearchRaw("");
+      invalidateSearchRequests();
+      restoreBudgetRef.current = null;
+      publishSearch((previous) => emptySearch(previous));
+      revealToken.current += 1;
+      pendingRevealRef.current = null;
+      publishReveal(null);
+      if (destination) {
+        const token = ++revealToken.current;
+        const request = { targetId: itemId, folderId, token };
+        pendingRevealRef.current = request;
+        publishReveal({ ...request, status: "loading" });
+      }
+      void selectFolder(folderId);
+    },
+    [
+      invalidateSearchRequests,
+      publishReveal,
+      publishSearch,
+      publishSearchReturn,
+      selectFolder,
+    ],
+  );
+
+  const returnToSearch = useCallback(() => {
+    const point = searchReturnRef.current;
+    if (!point) return;
+    revealToken.current += 1;
+    pendingRevealRef.current = null;
+    publishReveal(null);
+    searchInputRef.current = point.query;
+    searchInputToken.current += 1;
+    setSearchInputState(point.query);
+    appliedSearchRawRef.current = point.query;
+    setAppliedSearchRaw(point.query);
+    invalidateSearchRequests();
+    const token = ++restoringToken.current;
+    restoreBudgetRef.current = {
+      token,
+      pagesUsed: 0,
+      staleRecoveries: 0,
+    };
+    publishSearch((previous) => ({
+      ...emptySearch(previous),
+      status: "loading",
+      restoring: { ...point, token },
+      focusSearchRequest: previous.focusSearchRequest + 1,
+    }));
+    if (selectedRef.current !== point.folderId) {
+      void (async () => {
+        const opened = await selectFolder(point.folderId);
+        if (restoringToken.current !== token) return;
+        if (opened) return;
+        if (selectedRef.current === point.folderId) return;
+        // Reopening the original scope failed. Keep the return intent so Back
+        // to search can be retried from the destination folder.
+        if (!searchStateRef.current.restoring) return;
+        searchInputRef.current = "";
+        searchInputToken.current += 1;
+        setSearchInputState("");
+        appliedSearchRawRef.current = "";
+        setAppliedSearchRaw("");
+        invalidateSearchRequests();
+        restoreBudgetRef.current = null;
+        publishSearch((previous) => emptySearch(previous));
+      })();
+    } else {
+      setSearchReloadKey((key) => key + 1);
+    }
+  }, [invalidateSearchRequests, publishReveal, publishSearch, selectFolder]);
 
   const switchRoot = useCallback(
     async (sourceId: string) => {
@@ -1459,6 +2995,12 @@ export function useCatalogSession(
 
   const scan = root ? (scans[root.sourceId] ?? scanStatusOf(root)) : null;
   const cancelPending = scan ? pendingCancelJob === scan.jobId : false;
+  const searchPending =
+    Boolean(searchInput.trim()) &&
+    searchInput.trim() !== appliedSearchRaw.trim();
+  const searchActive = Boolean(searchInput.trim() || appliedSearchRaw.trim());
+  const searchBusy =
+    searchPending || (searchActive && searchState.status === "loading");
 
   return {
     phase,
@@ -1478,6 +3020,47 @@ export function useCatalogSession(
     cancelPending,
     canRebuildStore,
     previewCache,
+    search: searchInput,
+    setSearch,
+    appliedSearch: appliedSearchRaw,
+    searchPending,
+    searchActive,
+    searchBusy,
+    searchItems: searchState.items,
+    searchTrails: searchState.trails,
+    searchTotal: searchState.total,
+    searchNextCursor: searchState.nextCursor,
+    searchPreviousCursor: searchState.previousCursor,
+    searchPageDirection: searchState.pageDirection,
+    searchRevision: searchState.revision,
+    searchStatus: searchState.status,
+    searchError: searchState.error,
+    searchErrorCode: searchState.errorCode,
+    searchPageStatus: searchState.pageStatus,
+    searchPageError: searchState.pageError,
+    searchApplied: searchState.applied,
+    searchReturn,
+    searchFocusItemId: searchState.focusItemId,
+    searchFocusRequest: searchState.focusSearchRequest,
+    searchFeedback: searchState.feedback,
+    searchQueryError: searchState.queryError,
+    searchStalePaused: searchState.stalePaused,
+    searchRestoring: Boolean(searchState.restoring),
+    reveal,
+    revealFocusId: reveal?.status === "focus" ? reveal.targetId : null,
+    loadMoreSearch,
+    loadPreviousSearch,
+    browsePreviousCursor: browseWindow?.previousCursor ?? null,
+    browseNextCursor: browseWindow?.nextCursor ?? null,
+    browseStartIndex: browseWindow?.startIndex ?? null,
+    loadBrowseWindow,
+    retrySearch,
+    retrySearchPage,
+    retryReveal,
+    acknowledgeRevealFocus,
+    acknowledgeSearchFocus,
+    openSearchResultFolder,
+    returnToSearch,
     addFolder,
     confirmReplacement,
     dismissReplacement,

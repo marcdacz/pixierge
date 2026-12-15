@@ -191,6 +191,24 @@ pub struct SearchItems {
     pub revision: i64,
 }
 
+/// Item-anchored bounded window for exact-ID reveal and Back-to-search.
+/// `found` false carries the current revision (and count) when the item no
+/// longer belongs to the requested scope/filter. Cursor requests return an
+/// adjacent window and are bound to the same anchor, filters, limit and
+/// revision by their opaque cursor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocateCatalogItem {
+    pub found: bool,
+    pub items: Vec<ItemSummary>,
+    pub total_items: i64,
+    pub start_index: i64,
+    pub revision: i64,
+    pub previous_cursor: Option<String>,
+    pub next_cursor: Option<String>,
+    pub folder_trails: std::collections::BTreeMap<String, Vec<FolderTrailSegment>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceState {
