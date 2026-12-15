@@ -15,7 +15,7 @@ use super::new_id;
 use super::pattern;
 use super::payload::{
     EnsureSource, FolderSummary, FolderTrailSegment, ItemSummary, LastScanRef, LastScanSummary,
-    ListFolders, ListItems, RootSummary, SearchItems, SourceState, SourceView,
+    ListFolders, ListItems, LocateCatalogItem, RootSummary, SearchItems, SourceState, SourceView,
 };
 use super::probe::{self, Probe, RootProbe};
 use super::timefmt;
@@ -32,6 +32,38 @@ const CURSOR_VERSION: u8 = 1;
 /// larger than a list cursor because it names both filters.
 pub const MAX_SEARCH_CURSOR_LEN: usize = 8192;
 const SEARCH_CURSOR_VERSION: u8 = 2;
+const LOCATE_CURSOR_VERSION: u8 = 3;
+pub const MAX_LOCATE_CURSOR_LEN: usize = 8192;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocateMode {
+    Browse,
+    Search,
+}
+
+impl LocateMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Browse => "browse",
+            Self::Search => "search",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocateCursorBody {
+    v: u8,
+    revision: i64,
+    mode: String,
+    folder_id: String,
+    filename_text: Option<String>,
+    folder_pattern: Option<String>,
+    limit: u32,
+    direction: String,
+    boundary: i64,
+    anchor_uuid: String,
+}
 
 /// The v2 cursor body. `filename_text` and `folder_pattern` are the canonical
 /// folded values the page was produced with; absent filters stay `null`.
@@ -1270,6 +1302,491 @@ pub fn search_items(
     })
 }
 
+/// Item-anchored locate queries. Existing indexes stay untouched: browse uses
+/// `ix_items_folder_fold(folder_id, name_fold, id)`; search uses the approved
+/// scope eligibility and `ix_items_name_fold(name_fold, id)` keyset order.
+const LOCATE_BROWSE_TOTAL_SQL: &str = "SELECT count(*) FROM items WHERE folder_id = ?1";
+const LOCATE_BROWSE_ANCHOR_SQL: &str =
+    "SELECT name_fold, id FROM items WHERE uuid = ?1 AND source_id = ?2 AND folder_id = ?3";
+const LOCATE_BROWSE_OFFSET_SQL: &str = "SELECT count(*) FROM items \
+     WHERE folder_id = ?1 \
+       AND (name_fold < ?2 OR (name_fold = ?2 AND id < ?3))";
+const LOCATE_BROWSE_WINDOW_SQL: &str =
+    "SELECT uuid, name, extension, byte_size, modified_ns FROM items \
+     WHERE folder_id = ?1 ORDER BY name_fold, id LIMIT ?2 OFFSET ?3";
+const SEARCH_OFFSET_SQL: &str = "SELECT count(*) FROM items i \
+     WHERE i.source_id = ?1 \
+       AND i.folder_id IN (SELECT value FROM json_each(?2)) \
+       AND (?3 IS NULL OR instr(i.name_fold, ?3) > 0) \
+       AND (i.name_fold < ?4 OR (i.name_fold = ?4 AND i.id < ?5))";
+const SEARCH_WINDOW_SQL: &str =
+    "SELECT f.id, f.uuid, i.uuid, i.name, i.extension, i.byte_size, i.modified_ns \
+     FROM items i JOIN folders f ON f.id = i.folder_id AND f.source_id = i.source_id \
+     WHERE i.source_id = ?1 \
+       AND i.folder_id IN (SELECT value FROM json_each(?2)) \
+       AND (?3 IS NULL OR instr(i.name_fold, ?3) > 0) \
+     ORDER BY i.name_fold, i.id \
+     LIMIT ?4 OFFSET ?5";
+
+fn encode_locate_cursor(
+    revision: i64,
+    mode: LocateMode,
+    folder_uuid: &str,
+    filename_text: Option<&str>,
+    folder_pattern: Option<&str>,
+    limit: u32,
+    direction: &str,
+    boundary: i64,
+    anchor_uuid: &str,
+) -> String {
+    let body = LocateCursorBody {
+        v: LOCATE_CURSOR_VERSION,
+        revision,
+        mode: mode.as_str().to_owned(),
+        folder_id: folder_uuid.to_owned(),
+        filename_text: filename_text.map(str::to_owned),
+        folder_pattern: folder_pattern.map(str::to_owned),
+        limit,
+        direction: direction.to_owned(),
+        boundary,
+        anchor_uuid: anchor_uuid.to_owned(),
+    };
+    let bytes = serde_json::to_vec(&body).expect("locate cursor body serialises");
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Decode one locate cursor. Malformed tokens are bad requests; tokens bound
+/// to another revision, scope, filter, limit or mode are stale. The anchor
+/// membership check happens in the locate query itself.
+fn decode_locate_cursor(
+    raw: &str,
+    revision: i64,
+    mode: LocateMode,
+    folder_uuid: &str,
+    filename_text: Option<&str>,
+    folder_pattern: Option<&str>,
+    limit: u32,
+) -> Result<LocateCursorBody, CatalogError> {
+    if raw.is_empty() || raw.len() > MAX_LOCATE_CURSOR_LEN || !raw.is_ascii() {
+        return Err(CatalogError::InvalidRequest);
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(raw)
+        .map_err(|_| CatalogError::InvalidRequest)?;
+    let cursor: LocateCursorBody =
+        serde_json::from_slice(&bytes).map_err(|_| CatalogError::InvalidRequest)?;
+    if cursor.v != LOCATE_CURSOR_VERSION
+        || !matches!(cursor.mode.as_str(), "browse" | "search")
+        || !matches!(cursor.direction.as_str(), "previous" | "next")
+        || uuid::Uuid::parse_str(&cursor.folder_id).is_err()
+        || uuid::Uuid::parse_str(&cursor.anchor_uuid).is_err()
+        || cursor.limit == 0
+        || cursor.boundary < 0
+    {
+        return Err(CatalogError::InvalidRequest);
+    }
+    if cursor.revision != revision {
+        return Err(CatalogError::StaleCursor);
+    }
+    if cursor.mode != mode.as_str()
+        || cursor.folder_id != folder_uuid
+        || cursor.filename_text.as_deref() != filename_text
+        || cursor.folder_pattern.as_deref() != folder_pattern
+        || cursor.limit != limit
+    {
+        return Err(CatalogError::StaleCursor);
+    }
+    Ok(cursor)
+}
+
+fn locate_total(
+    conn: &Connection,
+    source_id: i64,
+    folder_id: i64,
+    mode: LocateMode,
+    ids_json: Option<&str>,
+    filename_text: Option<&str>,
+) -> Result<i64, CatalogError> {
+    match mode {
+        LocateMode::Browse => conn
+            .query_row(LOCATE_BROWSE_TOTAL_SQL, [folder_id], |row| row.get(0))
+            .map_err(sql_error),
+        LocateMode::Search => conn
+            .query_row(
+                SEARCH_COUNT_SQL,
+                params![
+                    source_id,
+                    ids_json.expect("search scope ids"),
+                    filename_text
+                ],
+                |row| row.get(0),
+            )
+            .map_err(sql_error),
+    }
+}
+
+fn locate_anchor(
+    conn: &Connection,
+    source_id: i64,
+    folder_id: i64,
+    mode: LocateMode,
+    ids_json: Option<&str>,
+    filename_text: Option<&str>,
+    anchor_uuid: &str,
+) -> Result<Option<(String, i64)>, CatalogError> {
+    match mode {
+        LocateMode::Browse => conn
+            .query_row(
+                LOCATE_BROWSE_ANCHOR_SQL,
+                params![anchor_uuid, source_id, folder_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sql_error),
+        LocateMode::Search => conn
+            .query_row(
+                SEARCH_ANCHOR_SQL,
+                params![
+                    anchor_uuid,
+                    source_id,
+                    ids_json.expect("search scope ids"),
+                    filename_text
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sql_error),
+    }
+}
+
+fn locate_offset(
+    conn: &Connection,
+    source_id: i64,
+    folder_id: i64,
+    mode: LocateMode,
+    ids_json: Option<&str>,
+    filename_text: Option<&str>,
+    key: &(String, i64),
+) -> Result<i64, CatalogError> {
+    match mode {
+        LocateMode::Browse => conn
+            .query_row(
+                LOCATE_BROWSE_OFFSET_SQL,
+                params![folder_id, key.0, key.1],
+                |row| row.get(0),
+            )
+            .map_err(sql_error),
+        LocateMode::Search => conn
+            .query_row(
+                SEARCH_OFFSET_SQL,
+                params![
+                    source_id,
+                    ids_json.expect("search scope ids"),
+                    filename_text,
+                    key.0,
+                    key.1
+                ],
+                |row| row.get(0),
+            )
+            .map_err(sql_error),
+    }
+}
+
+fn locate_window(
+    conn: &Connection,
+    source_id: i64,
+    folder_id: i64,
+    folder_uuid: &str,
+    mode: LocateMode,
+    ids_json: Option<&str>,
+    filename_text: Option<&str>,
+    start: i64,
+    length: i64,
+) -> Result<(Vec<ItemSummary>, Vec<i64>, BTreeMap<i64, String>), CatalogError> {
+    if length <= 0 {
+        return Ok((Vec::new(), Vec::new(), BTreeMap::new()));
+    }
+    match mode {
+        LocateMode::Browse => {
+            let mut statement = conn.prepare(LOCATE_BROWSE_WINDOW_SQL).map_err(sql_error)?;
+            let rows = statement
+                .query_map(params![folder_id, length, start], |row| {
+                    Ok(ItemSummary {
+                        id: row.get(0)?,
+                        folder_id: folder_uuid.to_owned(),
+                        name: row.get(1)?,
+                        extension: row.get(2)?,
+                        byte_size: row.get(3)?,
+                        modified_at: timefmt::format_unix_nanos(row.get(4)?),
+                    })
+                })
+                .map_err(sql_error)?;
+            let items = rows.collect::<Result<Vec<_>, _>>().map_err(sql_error)?;
+            Ok((items, Vec::new(), BTreeMap::new()))
+        }
+        LocateMode::Search => {
+            let mut statement = conn.prepare(SEARCH_WINDOW_SQL).map_err(sql_error)?;
+            let rows = statement
+                .query_map(
+                    params![
+                        source_id,
+                        ids_json.expect("search scope ids"),
+                        filename_text,
+                        length,
+                        start
+                    ],
+                    |row| {
+                        let page_folder_id: i64 = row.get(0)?;
+                        let page_folder_uuid: String = row.get(1)?;
+                        Ok((
+                            page_folder_id,
+                            page_folder_uuid.clone(),
+                            ItemSummary {
+                                id: row.get(2)?,
+                                folder_id: page_folder_uuid,
+                                name: row.get(3)?,
+                                extension: row.get(4)?,
+                                byte_size: row.get(5)?,
+                                modified_at: timefmt::format_unix_nanos(row.get(6)?),
+                            },
+                        ))
+                    },
+                )
+                .map_err(sql_error)?;
+            let mut items = Vec::new();
+            let mut folder_ids: BTreeMap<i64, String> = BTreeMap::new();
+            for row in rows {
+                let (page_folder_id, page_folder_uuid, summary) = row.map_err(sql_error)?;
+                folder_ids.insert(page_folder_id, page_folder_uuid);
+                items.push(summary);
+            }
+            let ids: Vec<i64> = folder_ids.keys().copied().collect();
+            Ok((items, ids, folder_ids))
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOCATE_AFTER_REVISION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_locate_after_revision_hook() {
+    let hook = LOCATE_AFTER_REVISION_HOOK.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+/// One item-anchored bounded window inside one SQLite read transaction so
+/// membership, count, offset, window and cursors all share a snapshot. The
+/// returned window is aligned to the requested limit around the anchor;
+/// `previousCursor`/`nextCursor` address adjacent windows and bind mode, scope,
+/// filters, limit, anchor, direction and revision.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn locate_catalog_item(
+    conn: &Connection,
+    folder_uuid: &str,
+    mode: LocateMode,
+    filename_text: Option<&str>,
+    folder_pattern: Option<&str>,
+    limit: u32,
+    item_uuid: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<LocateCatalogItem, CatalogError> {
+    let transaction = conn.unchecked_transaction().map_err(sql_error)?;
+    let result = locate_catalog_item_within(
+        &transaction,
+        folder_uuid,
+        mode,
+        filename_text,
+        folder_pattern,
+        limit,
+        item_uuid,
+        cursor,
+    )?;
+    transaction.commit().map_err(sql_error)?;
+    Ok(result)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn locate_catalog_item_within(
+    conn: &Connection,
+    folder_uuid: &str,
+    mode: LocateMode,
+    filename_text: Option<&str>,
+    folder_pattern: Option<&str>,
+    limit: u32,
+    item_uuid: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<LocateCatalogItem, CatalogError> {
+    if limit == 0 || limit > MAX_LIMIT {
+        return Err(CatalogError::InvalidRequest);
+    }
+    if mode == LocateMode::Browse && (filename_text.is_some() || folder_pattern.is_some()) {
+        return Err(CatalogError::InvalidRequest);
+    }
+    if mode == LocateMode::Search && filename_text.is_none() && folder_pattern.is_none() {
+        return Err(CatalogError::InvalidRequest);
+    }
+    if item_uuid.is_some() == cursor.is_some() {
+        return Err(CatalogError::InvalidRequest);
+    }
+    let folder = load_folder_by_uuid(conn, folder_uuid)?.ok_or(CatalogError::SourceNotFound)?;
+    let revision: i64 = conn
+        .query_row(
+            "SELECT revision FROM sources WHERE id = ?1",
+            [folder.source_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .ok_or(CatalogError::SourceNotFound)?;
+    #[cfg(test)]
+    run_locate_after_revision_hook();
+    let ids_json = if mode == LocateMode::Search {
+        let scope = scope_folders(conn, folder.source_id, folder.id)?;
+        let eligible = eligible_folder_ids(&scope, folder_pattern);
+        Some(serde_json::to_string(&eligible).expect("folder id list serialises"))
+    } else {
+        None
+    };
+
+    let (anchor_uuid, cursor_body) = match (item_uuid, cursor) {
+        (Some(uuid), None) => (uuid.to_owned(), None),
+        (None, Some(raw)) => {
+            let body = decode_locate_cursor(
+                raw,
+                revision,
+                mode,
+                &folder.uuid,
+                filename_text,
+                folder_pattern,
+                limit,
+            )?;
+            (body.anchor_uuid.clone(), Some(body))
+        }
+        _ => return Err(CatalogError::InvalidRequest),
+    };
+    let total = locate_total(
+        conn,
+        folder.source_id,
+        folder.id,
+        mode,
+        ids_json.as_deref(),
+        filename_text,
+    )?;
+    let anchor = locate_anchor(
+        conn,
+        folder.source_id,
+        folder.id,
+        mode,
+        ids_json.as_deref(),
+        filename_text,
+        &anchor_uuid,
+    )?;
+    if anchor.is_none() {
+        if cursor_body.is_some() {
+            // The cursor's anchor no longer belongs to this result set.
+            return Err(CatalogError::StaleCursor);
+        }
+        return Ok(LocateCatalogItem {
+            found: false,
+            items: Vec::new(),
+            total_items: total,
+            start_index: 0,
+            revision,
+            previous_cursor: None,
+            next_cursor: None,
+            folder_trails: BTreeMap::new(),
+        });
+    }
+    let (start, end) = match &cursor_body {
+        None => {
+            let offset = locate_offset(
+                conn,
+                folder.source_id,
+                folder.id,
+                mode,
+                ids_json.as_deref(),
+                filename_text,
+                anchor.as_ref().expect("anchor exists"),
+            )?;
+            let width = i64::from(limit);
+            let start = offset - (offset % width);
+            (start, (start + width).min(total))
+        }
+        Some(body) if body.direction == "previous" => {
+            if body.boundary <= 0 || body.boundary > total {
+                return Err(CatalogError::InvalidRequest);
+            }
+            let end = body.boundary;
+            let start = (end - i64::from(limit)).max(0);
+            (start, end)
+        }
+        Some(body) => {
+            if body.boundary >= total {
+                return Err(CatalogError::InvalidRequest);
+            }
+            let start = body.boundary;
+            let end = (start + i64::from(limit)).min(total);
+            (start, end)
+        }
+    };
+    let (items, folder_ids, folder_uuids) = locate_window(
+        conn,
+        folder.source_id,
+        folder.id,
+        &folder.uuid,
+        mode,
+        ids_json.as_deref(),
+        filename_text,
+        start,
+        end - start,
+    )?;
+    let actual_end = start + items.len() as i64;
+    let encoded = |direction: &str, boundary: i64| {
+        encode_locate_cursor(
+            revision,
+            mode,
+            &folder.uuid,
+            filename_text,
+            folder_pattern,
+            limit,
+            direction,
+            boundary,
+            &anchor_uuid,
+        )
+    };
+    let previous_cursor = if start > 0 {
+        Some(encoded("previous", start))
+    } else {
+        None
+    };
+    let next_cursor = if actual_end < total {
+        Some(encoded("next", actual_end))
+    } else {
+        None
+    };
+    let folder_trails = if mode == LocateMode::Search {
+        folder_trails(conn, folder.source_id, &folder_ids, &folder_uuids)?
+    } else {
+        BTreeMap::new()
+    };
+    Ok(LocateCatalogItem {
+        found: true,
+        items,
+        total_items: total,
+        start_index: start,
+        revision,
+        previous_cursor,
+        next_cursor,
+        folder_trails,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1292,6 +1809,159 @@ mod tests {
             Probe::Opened(probe) => probe,
             other => panic!("expected an opened probe, got {other:?}"),
         }
+    }
+
+    /// A second connection commits revision 2 and a new row after the locator
+    /// has read the revision but before its count/window reads. The single
+    /// SQLite read transaction must keep membership, count, window and cursors
+    /// on revision 1; without it the total/window would include revision 2
+    /// rows while the result still carried revision 1.
+    #[test]
+    fn locate_uses_one_sqlite_read_snapshot_across_a_concurrent_commit() {
+        let base = scratch("locate-snapshot");
+        let path = base.join("catalog.sqlite3");
+        let mut reader = Connection::open(&path).unwrap();
+        reader.pragma_update(None, "journal_mode", "WAL").unwrap();
+        crate::catalog::schema::apply_migrations(&mut reader, crate::catalog::schema::MIGRATIONS)
+            .unwrap();
+        let now = "2026-12-15T00:00:00Z";
+        reader
+            .execute_batch(&format!(
+                "INSERT INTO sources (uuid, display_name, root_path, path_fold, volume_id, dir_ino, availability, scan_state, revision, registered_at, last_probe_at) \
+                 VALUES ('0193b1a0-1111-7111-8111-111111111111', 'Pictures', '/tmp/pixierge-snapshot', '/tmp/pixierge-snapshot', 1, 1, 'available', 'completed', 1, '{now}', '{now}'); \
+                 INSERT INTO folders (uuid, source_id, parent_id, name, name_fold, relative_path, depth, created_at) \
+                 VALUES ('0193b1a0-2222-7222-8222-222222222222', 1, NULL, 'Pictures', 'pictures', '', 0, '{now}'); \
+                 INSERT INTO items (uuid, source_id, folder_id, name, name_fold, extension, byte_size, modified_ns, created_at, updated_at) VALUES \
+                   ('0193b1a0-3333-7333-8333-333333333331', 1, 1, 'a.jpg', 'a.jpg', 'jpg', 68, 1797000000000000000, '{now}', '{now}'), \
+                   ('0193b1a0-3333-7333-8333-333333333332', 1, 1, 'b.jpg', 'b.jpg', 'jpg', 68, 1797000000000000000, '{now}', '{now}'), \
+                   ('0193b1a0-3333-7333-8333-333333333333', 1, 1, 'c.jpg', 'c.jpg', 'jpg', 68, 1797000000000000000, '{now}', '{now}');"
+            ))
+            .unwrap();
+        let root = "0193b1a0-2222-7222-8222-222222222222";
+        let target = "0193b1a0-3333-7333-8333-333333333333";
+        let writer_path = path.clone();
+        LOCATE_AFTER_REVISION_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                let writer = Connection::open(&writer_path).unwrap();
+                writer
+                    .execute_batch(&format!(
+                        "BEGIN IMMEDIATE; \
+                         UPDATE sources SET revision = revision + 1 WHERE id = 1; \
+                         INSERT INTO items (uuid, source_id, folder_id, name, name_fold, extension, byte_size, modified_ns, created_at, updated_at) \
+                         VALUES ('0193b1a0-3333-7333-8333-333333333334', 1, 1, 'zz-new.jpg', 'zz-new.jpg', 'jpg', 68, 1797000000000000000, '{now}', '{now}'); \
+                         COMMIT;"
+                    ))
+                    .unwrap();
+            }));
+        });
+        let result = locate_catalog_item(
+            &reader,
+            root,
+            LocateMode::Browse,
+            None,
+            None,
+            2,
+            Some(target),
+            None,
+        )
+        .unwrap();
+        let verify = Connection::open(&path).unwrap();
+        let (revision, count): (i64, i64) = verify
+            .query_row(
+                "SELECT (SELECT revision FROM sources WHERE id = 1), (SELECT count(*) FROM items)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((revision, count), (2, 4), "the second connection committed");
+        assert_eq!(result.revision, 1);
+        assert_eq!(result.total_items, 3);
+        assert_eq!(result.start_index, 2);
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].name, "c.jpg");
+        assert!(result.next_cursor.is_none());
+        drop(verify);
+        drop(reader);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// On a real folder whose rows are eligible in both browse and search, a
+    /// cursor from a valid search request is checked by mode alone: the
+    /// decode tuple keeps the same folder, filename filter, limit and revision
+    /// and changes only the mode. Removing the mode comparison would make the
+    /// browse decode pass.
+    #[test]
+    fn locate_cursor_mode_is_bound_independently_of_matching_filters() {
+        let base = scratch("locate-mode-binding");
+        let path = base.join("catalog.sqlite3");
+        let mut reader = Connection::open(&path).unwrap();
+        reader.pragma_update(None, "journal_mode", "WAL").unwrap();
+        crate::catalog::schema::apply_migrations(&mut reader, crate::catalog::schema::MIGRATIONS)
+            .unwrap();
+        let now = "2026-12-15T00:00:00Z";
+        reader
+            .execute_batch(&format!(
+                "INSERT INTO sources (uuid, display_name, root_path, path_fold, volume_id, dir_ino, availability, scan_state, revision, registered_at, last_probe_at) \
+                 VALUES ('0193b1a0-1111-7111-8111-111111111111', 'Pictures', '/tmp/pixierge-mode', '/tmp/pixierge-mode', 1, 1, 'available', 'completed', 1, '{now}', '{now}'); \
+                 INSERT INTO folders (uuid, source_id, parent_id, name, name_fold, relative_path, depth, created_at) \
+                 VALUES ('0193b1a0-2222-7222-8222-222222222222', 1, NULL, 'Pictures', 'pictures', '', 0, '{now}'); \
+                 INSERT INTO items (uuid, source_id, folder_id, name, name_fold, extension, byte_size, modified_ns, created_at, updated_at) VALUES \
+                   ('0193b1a0-3333-7333-8333-333333333331', 1, 1, 'a.jpg', 'a.jpg', 'jpg', 68, 1797000000000000000, '{now}', '{now}'), \
+                   ('0193b1a0-3333-7333-8333-333333333332', 1, 1, 'b.jpg', 'b.jpg', 'jpg', 68, 1797000000000000000, '{now}', '{now}'), \
+                   ('0193b1a0-3333-7333-8333-333333333333', 1, 1, 'c.jpg', 'c.jpg', 'jpg', 68, 1797000000000000000, '{now}', '{now}');"
+            ))
+            .unwrap();
+        let root = "0193b1a0-2222-7222-8222-222222222222";
+        let target = "0193b1a0-3333-7333-8333-333333333331";
+        let browse = locate_catalog_item(
+            &reader,
+            root,
+            LocateMode::Browse,
+            None,
+            None,
+            1,
+            Some(target),
+            None,
+        )
+        .expect("rows are eligible in browse");
+        assert_eq!(browse.total_items, 3);
+        let searched = locate_catalog_item(
+            &reader,
+            root,
+            LocateMode::Search,
+            Some("jpg"),
+            None,
+            1,
+            Some(target),
+            None,
+        )
+        .expect("the same rows are eligible in search");
+        assert_eq!(searched.total_items, 3);
+        let cursor = searched
+            .next_cursor
+            .expect("anchor at the first row has an adjacent next window");
+        let mismatch = decode_locate_cursor(
+            &cursor,
+            searched.revision,
+            LocateMode::Browse,
+            root,
+            Some("jpg"),
+            None,
+            1,
+        )
+        .expect_err("mode mismatch alone must stale the cursor");
+        assert_eq!(mismatch, CatalogError::StaleCursor);
+        let same = decode_locate_cursor(
+            &cursor,
+            searched.revision,
+            LocateMode::Search,
+            root,
+            Some("jpg"),
+            None,
+            1,
+        )
+        .expect("matching bindings decode");
+        assert_eq!(same.mode, "search");
     }
 
     /// A selection is a replacement candidate only when the directory at the

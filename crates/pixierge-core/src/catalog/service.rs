@@ -17,14 +17,14 @@ use super::error::{store_error_from_sql, CatalogError};
 use super::fold;
 use super::pattern;
 use super::payload::{
-    CancelScan, Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems, PreviewBytes,
-    RebuildOutcome, ScanDiagnostics, ScanEvent, ScanOutcome, ScanWatermarks, SearchItems,
-    SourceState,
+    CancelScan, Capabilities, CatalogStatus, EnsureSource, ListFolders, ListItems,
+    LocateCatalogItem, PreviewBytes, RebuildOutcome, ScanDiagnostics, ScanEvent, ScanOutcome,
+    ScanWatermarks, SearchItems, SourceState,
 };
 use super::probe::{self, Probe};
 use super::repo::{
-    self, DEFAULT_FOLDER_LIMIT, DEFAULT_ITEM_LIMIT, MAX_CURSOR_LEN, MAX_LIMIT,
-    MAX_SEARCH_CURSOR_LEN,
+    self, LocateMode, DEFAULT_FOLDER_LIMIT, DEFAULT_ITEM_LIMIT, MAX_CURSOR_LEN, MAX_LIMIT,
+    MAX_LOCATE_CURSOR_LEN, MAX_SEARCH_CURSOR_LEN,
 };
 use super::scan::{self, Committed, ScanControl, Step, StopReason, Walker};
 use super::store::{CatalogStore, StoreState};
@@ -374,6 +374,64 @@ impl CatalogService {
             filename_text.as_deref(),
             folder_pattern.as_deref(),
             limit,
+            cursor.as_deref(),
+        )
+    }
+
+    /// Read-only item-anchored locate for exact-ID focus. It shares the same
+    /// token gate, active catalog, scope/filter semantics and sort order as
+    /// browse/search, never reads the filesystem and adds no schema or changes
+    /// to the existing list/search commands.
+    pub fn locate_catalog_item(&self, request: &Value) -> Result<LocateCatalogItem, CatalogError> {
+        let inner = self.lock();
+        self.check_token(&inner, request)?;
+
+        let folder_id = parse_id(request.get("folderId"))?;
+        let mode = parse_locate_mode(request.get("mode"))?;
+        let item_value = match request.get("itemId") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value),
+        };
+        let cursor_value = match request.get("cursor") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value),
+        };
+        let (item_id, cursor) = match (item_value, cursor_value) {
+            (Some(_), Some(_)) | (None, None) => {
+                return Err(CatalogError::InvalidRequest);
+            }
+            (Some(value), None) => (Some(parse_id(Some(value))?), None),
+            (None, Some(value)) => (None, parse_locate_cursor(Some(value))?),
+        };
+        let (filename_text, folder_pattern) = match mode {
+            LocateMode::Browse => {
+                if !matches!(request.get("filenameText"), None | Some(Value::Null))
+                    || !matches!(request.get("folderPattern"), None | Some(Value::Null))
+                {
+                    return Err(CatalogError::InvalidRequest);
+                }
+                (None, None)
+            }
+            LocateMode::Search => {
+                let filename_text = parse_search_text(request.get("filenameText"))?;
+                let folder_pattern = parse_folder_pattern(request.get("folderPattern"))?;
+                if filename_text.is_none() && folder_pattern.is_none() {
+                    return Err(CatalogError::InvalidRequest);
+                }
+                (filename_text, folder_pattern)
+            }
+        };
+        let limit = parse_limit(request.get("limit"), DEFAULT_ITEM_LIMIT)?;
+
+        let connection = inner.store.connection()?;
+        repo::locate_catalog_item(
+            connection,
+            &folder_id,
+            mode,
+            filename_text.as_deref(),
+            folder_pattern.as_deref(),
+            limit,
+            item_id.as_deref(),
             cursor.as_deref(),
         )
     }
@@ -1061,6 +1119,27 @@ fn parse_folder_pattern(value: Option<&Value>) -> Result<Option<String>, Catalog
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(raw)) => pattern::validate(raw).map(Some),
+        Some(_) => Err(CatalogError::InvalidRequest),
+    }
+}
+
+fn parse_locate_mode(value: Option<&Value>) -> Result<LocateMode, CatalogError> {
+    match value {
+        Some(Value::String(raw)) if raw == "browse" => Ok(LocateMode::Browse),
+        Some(Value::String(raw)) if raw == "search" => Ok(LocateMode::Search),
+        _ => Err(CatalogError::InvalidRequest),
+    }
+}
+
+fn parse_locate_cursor(value: Option<&Value>) -> Result<Option<String>, CatalogError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            if raw.is_empty() || raw.len() > MAX_LOCATE_CURSOR_LEN || !raw.is_ascii() {
+                return Err(CatalogError::InvalidRequest);
+            }
+            Ok(Some(raw.clone()))
+        }
         Some(_) => Err(CatalogError::InvalidRequest),
     }
 }

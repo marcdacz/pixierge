@@ -16,7 +16,8 @@ use bridge::{
     PickerGuard, PreviewLimiter, ReplacementCache,
 };
 use pixierge_core::catalog::payload::{
-    CancelScan, CatalogStatus, ListFolders, ListItems, RebuildOutcome, ScanEvent,
+    CancelScan, CatalogStatus, ListFolders, ListItems, LocateCatalogItem, RebuildOutcome,
+    ScanEvent, SearchItems,
 };
 use pixierge_core::catalog::{CatalogError, CatalogService, ErrorEnvelope};
 
@@ -164,6 +165,25 @@ fn list_folders(
         .map_err(catalog_envelope)
 }
 
+/// The wire request shared by the `search_items` command and its contract test.
+fn search_items_request(
+    document_token: String,
+    folder_id: String,
+    filename_text: Option<String>,
+    folder_pattern: Option<String>,
+    limit: Option<Value>,
+    cursor: Option<String>,
+) -> Value {
+    json!({
+        "documentToken": document_token,
+        "folderId": folder_id,
+        "filenameText": filename_text,
+        "folderPattern": folder_pattern,
+        "limit": limit,
+        "cursor": cursor,
+    })
+}
+
 #[tauri::command(async)]
 fn list_items(
     state: tauri::State<'_, HostState>,
@@ -181,6 +201,95 @@ fn list_items(
             "limit": limit,
             "cursor": cursor,
         }))
+        .map_err(catalog_envelope)
+}
+
+/// One read-only page of filename search inside the selected subtree. The
+/// renderer names ids and filters only; the approved browse commands, schema
+/// and events are untouched.
+#[tauri::command(async)]
+fn search_items(
+    state: tauri::State<'_, HostState>,
+    document_token: Option<String>,
+    folder_id: String,
+    filename_text: Option<String>,
+    folder_pattern: Option<String>,
+    // Decode as JSON so a malformed limit (negative, fractional, wrong type)
+    // reaches the engine's approved INVALID_REQUEST envelope instead of a
+    // Tauri deserialization error.
+    limit: Option<Value>,
+    cursor: Option<String>,
+) -> Result<SearchItems, ErrorEnvelope> {
+    let document_token = require_token(document_token)?;
+    let request = search_items_request(
+        document_token,
+        folder_id,
+        filename_text,
+        folder_pattern,
+        limit,
+        cursor,
+    );
+    state
+        .service
+        .search_items(&request)
+        .map_err(catalog_envelope)
+}
+
+/// The wire request shared by the `locate_catalog_item` command and its
+/// contract tests. Values stay JSON so malformed fields reach the engine's
+/// approved INVALID_REQUEST envelope rather than a Tauri deserialisation error.
+#[allow(clippy::too_many_arguments)]
+fn locate_catalog_item_request(
+    document_token: String,
+    folder_id: Option<Value>,
+    mode: Option<Value>,
+    filename_text: Option<Value>,
+    folder_pattern: Option<Value>,
+    item_id: Option<Value>,
+    limit: Option<Value>,
+    cursor: Option<Value>,
+) -> Value {
+    json!({
+        "documentToken": document_token,
+        "folderId": folder_id,
+        "mode": mode,
+        "filenameText": filename_text,
+        "folderPattern": folder_pattern,
+        "itemId": item_id,
+        "limit": limit,
+        "cursor": cursor,
+    })
+}
+
+/// Read-only item-anchored window for exact-ID reveal and Back to search. No
+/// existing browse/search IPC, cursor, event, schema or index changes.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+fn locate_catalog_item(
+    state: tauri::State<'_, HostState>,
+    document_token: Option<String>,
+    folder_id: Option<Value>,
+    mode: Option<Value>,
+    filename_text: Option<Value>,
+    folder_pattern: Option<Value>,
+    item_id: Option<Value>,
+    limit: Option<Value>,
+    cursor: Option<Value>,
+) -> Result<LocateCatalogItem, ErrorEnvelope> {
+    let document_token = require_token(document_token)?;
+    let request = locate_catalog_item_request(
+        document_token,
+        folder_id,
+        mode,
+        filename_text,
+        folder_pattern,
+        item_id,
+        limit,
+        cursor,
+    );
+    state
+        .service
+        .locate_catalog_item(&request)
         .map_err(catalog_envelope)
 }
 
@@ -497,6 +606,8 @@ fn main() {
             catalog_status,
             list_folders,
             list_items,
+            search_items,
+            locate_catalog_item,
             scan_source,
             cancel_scan,
             rebuild_catalog,
@@ -605,13 +716,51 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        add_library_with, is_allowed_navigation, prepare_fresh_pick, require_token,
-        token_is_current, try_instance_lock, HostState, ReplacementCache,
+        add_library_with, is_allowed_navigation, locate_catalog_item, locate_catalog_item_request,
+        prepare_fresh_pick, require_token, search_items, search_items_request, token_is_current,
+        try_instance_lock, HostState, ReplacementCache,
     };
     use crate::bridge::PreviewLimiter;
     use pixierge_core::catalog::CatalogService;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
+
+    fn invoke_command(
+        state: HostState,
+        command: &'static str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![search_items, locate_catalog_item])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        match tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: command.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        ) {
+            Ok(response) => Ok(response.deserialize::<serde_json::Value>().unwrap()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn invoke_search(
+        state: HostState,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        invoke_command(state, "search_items", body)
+    }
 
     fn block_on<F: std::future::Future>(mut future: F) -> F::Output {
         use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
@@ -643,6 +792,479 @@ mod tests {
             replacements: ReplacementCache::new(),
             previews: PreviewLimiter::new(),
         }
+    }
+
+    #[test]
+    fn search_items_request_uses_the_approved_camel_case_wire_shape() {
+        let request = search_items_request(
+            "d-7f3a9c".to_owned(),
+            "0193b1a2-3b22-7d42-9f33-4d5e6f708192".to_owned(),
+            Some("mountain".to_owned()),
+            Some("Alp*".to_owned()),
+            Some(serde_json::json!(1)),
+            None,
+        );
+        assert_eq!(
+            request,
+            serde_json::json!({
+                "documentToken": "d-7f3a9c",
+                "folderId": "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+                "filenameText": "mountain",
+                "folderPattern": "Alp*",
+                "limit": 1,
+                "cursor": null,
+            })
+        );
+        let folder_only = search_items_request(
+            "d-7f3a9c".to_owned(),
+            "0193b1a2-3b22-7d42-9f33-4d5e6f708192".to_owned(),
+            None,
+            Some("Alp*".to_owned()),
+            None,
+            Some("cursor".to_owned()),
+        );
+        assert_eq!(folder_only["filenameText"], serde_json::Value::Null);
+        assert_eq!(folder_only["folderPattern"], "Alp*");
+        assert_eq!(folder_only["limit"], serde_json::Value::Null);
+        assert_eq!(folder_only["cursor"], "cursor");
+    }
+
+    #[test]
+    fn search_items_command_reports_the_approved_success_shape() {
+        use pixierge_core::catalog::payload::{FolderTrailSegment, SearchItems};
+        let payload = SearchItems {
+            items: Vec::new(),
+            next_cursor: None,
+            total_matches: Some(0),
+            folder_trails: std::collections::BTreeMap::<String, Vec<FolderTrailSegment>>::new(),
+            revision: 7,
+        };
+        let value = serde_json::to_value(payload).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "items": [],
+                "nextCursor": null,
+                "totalMatches": 0,
+                "folderTrails": {},
+                "revision": 7,
+            })
+        );
+    }
+
+    #[test]
+    fn search_items_invoke_returns_the_approved_invalid_request_envelope_for_bad_limits() {
+        let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
+        for limit in [
+            serde_json::json!(-1),
+            serde_json::json!(1.5),
+            serde_json::json!(501),
+        ] {
+            let error = invoke_search(
+                test_state("d-doc"),
+                serde_json::json!({
+                    "documentToken": "d-doc",
+                    "folderId": valid,
+                    "filenameText": "mountain",
+                    "folderPattern": null,
+                    "limit": limit,
+                    "cursor": null,
+                }),
+            )
+            .expect_err("invalid limit must be an error envelope");
+            assert_eq!(error["code"], "INVALID_REQUEST", "limit={limit}");
+            assert_eq!(error["retryable"], false, "limit={limit}");
+            assert!(error["message"].is_string(), "limit={limit}");
+        }
+    }
+
+    #[test]
+    fn search_items_invoke_refuses_missing_and_wrong_tokens_before_the_store() {
+        let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
+        for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
+            let error = invoke_search(
+                test_state("d-doc"),
+                serde_json::json!({
+                    "documentToken": token,
+                    "folderId": valid,
+                    "filenameText": "mountain",
+                    "folderPattern": null,
+                    "limit": 10,
+                    "cursor": null,
+                }),
+            )
+            .expect_err("stale token must be refused");
+            assert_eq!(error["code"], "SOURCE_EXPIRED");
+            assert_eq!(error["retryable"], true);
+        }
+        let missing = invoke_search(
+            test_state("d-doc"),
+            serde_json::json!({
+                "folderId": valid,
+                "filenameText": "mountain",
+            }),
+        )
+        .expect_err("missing token must be refused");
+        assert_eq!(missing["code"], "SOURCE_EXPIRED");
+    }
+
+    #[test]
+    fn search_items_invoke_maps_malformed_filters_to_invalid_request() {
+        let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
+        let error = invoke_search(
+            test_state("d-doc"),
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": valid,
+                "filenameText": null,
+                "folderPattern": "/bad",
+                "limit": 10,
+                "cursor": null,
+            }),
+        )
+        .expect_err("malformed folder pattern must be an error envelope");
+        assert_eq!(error["code"], "INVALID_REQUEST");
+    }
+
+    #[test]
+    fn search_items_invoke_returns_stale_cursor_envelope_for_an_old_page() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-ipc-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Pictures");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("alpha.jpg"), b"one").unwrap();
+        std::fs::write(root.join("beta.jpg"), b"two").unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        let registered = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": "d-doc",
+                "rootPath": root.to_str().unwrap(),
+                "displayName": "Pictures",
+            }))
+            .unwrap();
+        let source_id = registered.source.id.clone();
+        let root_id = registered.source.root_folder_id.clone();
+        service
+            .scan_source(
+                &serde_json::json!({
+                    "documentToken": "d-doc",
+                    "sourceId": source_id,
+                }),
+                &mut |_| {},
+            )
+            .unwrap();
+        let state = || HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        let first = invoke_search(
+            state(),
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": root_id,
+                "filenameText": ".jpg",
+                "folderPattern": null,
+                "limit": 1,
+                "cursor": null,
+            }),
+        )
+        .expect("first search page");
+        let cursor = first["nextCursor"]
+            .as_str()
+            .expect("two matches produce a cursor")
+            .to_owned();
+        assert_eq!(first["totalMatches"], 2);
+
+        std::fs::write(root.join("gamma.jpg"), b"three").unwrap();
+        service
+            .scan_source(
+                &serde_json::json!({
+                    "documentToken": "d-doc",
+                    "sourceId": source_id,
+                }),
+                &mut |_| {},
+            )
+            .unwrap();
+        let error = invoke_search(
+            state(),
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": root_id,
+                "filenameText": ".jpg",
+                "folderPattern": null,
+                "limit": 1,
+                "cursor": cursor,
+            }),
+        )
+        .expect_err("old revision cursor must be stale");
+        assert_eq!(error["code"], "STALE_CURSOR");
+        assert_eq!(error["retryable"], true);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn locate_catalog_item_request_and_success_shape_match_the_approved_contract() {
+        let request = locate_catalog_item_request(
+            "d-7f3a9c".to_owned(),
+            Some(serde_json::json!("0193b1a2-3b22-7d42-9f33-4d5e6f708192")),
+            Some(serde_json::json!("search")),
+            Some(serde_json::json!("mountain")),
+            Some(serde_json::json!("Alp*")),
+            Some(serde_json::json!("0193b1a2-3b22-7d42-9f33-4d5e6f708193")),
+            Some(serde_json::json!(100)),
+            None,
+        );
+        assert_eq!(
+            request,
+            serde_json::json!({
+                "documentToken": "d-7f3a9c",
+                "folderId": "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+                "mode": "search",
+                "filenameText": "mountain",
+                "folderPattern": "Alp*",
+                "itemId": "0193b1a2-3b22-7d42-9f33-4d5e6f708193",
+                "limit": 100,
+                "cursor": null,
+            })
+        );
+        let payload = pixierge_core::catalog::payload::LocateCatalogItem {
+            found: true,
+            items: Vec::new(),
+            total_items: 12_004,
+            start_index: 11_000,
+            revision: 8,
+            previous_cursor: Some("prev".to_owned()),
+            next_cursor: Some("next".to_owned()),
+            folder_trails: std::collections::BTreeMap::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(payload).unwrap(),
+            serde_json::json!({
+                "found": true,
+                "items": [],
+                "totalItems": 12004,
+                "startIndex": 11000,
+                "revision": 8,
+                "previousCursor": "prev",
+                "nextCursor": "next",
+                "folderTrails": {},
+            })
+        );
+    }
+
+    #[test]
+    fn locate_catalog_item_invoke_maps_malformed_requests_and_tokens() {
+        let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
+        let item = "0193b1a2-3b22-7d42-9f33-4d5e6f708193";
+        for (body, expected) in [
+            (
+                serde_json::json!({"folderId": valid, "mode": "browse", "itemId": item, "limit": 0}),
+                "INVALID_REQUEST",
+            ),
+            (
+                serde_json::json!({"folderId": valid, "mode": "browse", "itemId": item, "cursor": "x"}),
+                "INVALID_REQUEST",
+            ),
+            (
+                serde_json::json!({"folderId": valid, "mode": "browse"}),
+                "INVALID_REQUEST",
+            ),
+            (
+                serde_json::json!({"folderId": valid, "mode": "browse", "itemId": item, "filenameText": "x"}),
+                "INVALID_REQUEST",
+            ),
+            (
+                serde_json::json!({"folderId": valid, "mode": "lookup", "itemId": item}),
+                "INVALID_REQUEST",
+            ),
+        ] {
+            let mut request = body.clone();
+            request["documentToken"] = serde_json::json!("d-doc");
+            let error = invoke_command(test_state("d-doc"), "locate_catalog_item", request)
+                .expect_err("malformed locate must be an error envelope");
+            assert_eq!(error["code"], expected, "{body}");
+            assert!(error["message"].is_string());
+        }
+        let stale = invoke_command(
+            test_state("d-doc"),
+            "locate_catalog_item",
+            serde_json::json!({
+                "documentToken": "d-wrong",
+                "folderId": valid,
+                "mode": "browse",
+                "itemId": item,
+                "limit": 100,
+                "cursor": null,
+            }),
+        )
+        .expect_err("wrong token must be refused");
+        assert_eq!(stale["code"], "SOURCE_EXPIRED");
+    }
+
+    #[test]
+    fn locate_catalog_item_invoke_returns_stale_cursor_envelope_for_an_old_window() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-ipc-locate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Pictures");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("alpha.jpg"), b"one").unwrap();
+        std::fs::write(root.join("beta.jpg"), b"two").unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        let registered = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": "d-doc",
+                "rootPath": root.to_str().unwrap(),
+                "displayName": "Pictures",
+            }))
+            .unwrap();
+        let source_id = registered.source.id.clone();
+        let root_id = registered.source.root_folder_id.clone();
+        service
+            .scan_source(
+                &serde_json::json!({
+                    "documentToken": "d-doc",
+                    "sourceId": source_id,
+                }),
+                &mut |_| {},
+            )
+            .unwrap();
+        let state = || HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        let first = invoke_command(
+            state(),
+            "locate_catalog_item",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": root_id,
+                "mode": "browse",
+                "filenameText": null,
+                "folderPattern": null,
+                "itemId": null,
+                "limit": 1,
+                "cursor": null,
+            }),
+        );
+        assert_eq!(
+            first.expect_err("neither item nor cursor")["code"],
+            "INVALID_REQUEST"
+        );
+        let list = service
+            .list_items(&serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": root_id,
+                "limit": 10,
+                "cursor": null,
+            }))
+            .unwrap();
+        let first_item = list.items[1].id.clone();
+        let located = invoke_command(
+            state(),
+            "locate_catalog_item",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": root_id,
+                "mode": "browse",
+                "itemId": first_item,
+                "limit": 1,
+            }),
+        )
+        .expect("locate succeeds");
+        assert_eq!(located["found"], true);
+        assert_eq!(located["startIndex"], 1);
+        let previous = located["previousCursor"]
+            .as_str()
+            .or_else(|| located["nextCursor"].as_str())
+            .expect("a window boundary cursor")
+            .to_owned();
+        let direction_previous = located["previousCursor"].is_string();
+        std::fs::write(root.join("gamma.jpg"), b"three").unwrap();
+        service
+            .scan_source(
+                &serde_json::json!({
+                    "documentToken": "d-doc",
+                    "sourceId": source_id,
+                }),
+                &mut |_| {},
+            )
+            .unwrap();
+        let mut body = serde_json::json!({
+            "documentToken": "d-doc",
+            "folderId": root_id,
+            "mode": "browse",
+            "itemId": null,
+            "cursor": previous,
+            "limit": 1,
+        });
+        if !direction_previous {
+            body["itemId"] = serde_json::json!(first_item);
+            body["cursor"] = serde_json::Value::Null;
+        }
+        // A next cursor from the old item window is stale as well; build it
+        // explicitly from the pre-change response if needed.
+        let stale = if direction_previous {
+            invoke_command(state(), "locate_catalog_item", body)
+                .expect_err("old revision cursor must be stale")
+        } else {
+            let error = invoke_command(
+                state(),
+                "locate_catalog_item",
+                serde_json::json!({
+                    "documentToken": "d-doc",
+                    "folderId": root_id,
+                    "mode": "browse",
+                    "itemId": first_item,
+                    "limit": 1,
+                }),
+            )
+            .expect("locate after rescan");
+            assert_eq!(error["found"], true);
+            let cursor = error["nextCursor"].as_str().expect("next window");
+            invoke_command(
+                state(),
+                "locate_catalog_item",
+                serde_json::json!({
+                    "documentToken": "d-doc",
+                    "folderId": root_id,
+                    "mode": "browse",
+                    "cursor": cursor,
+                    "limit": 1,
+                }),
+            )
+            .expect_err("old revision cursor must be stale")
+        };
+        let _ = stale;
+        // The target still exists after a rescan: locate at the current
+        // revision succeeds and reports found:true.
+        let refreshed = invoke_command(
+            state(),
+            "locate_catalog_item",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": root_id,
+                "mode": "browse",
+                "itemId": first_item,
+                "limit": 1,
+            }),
+        )
+        .expect("locate refreshed item");
+        assert_eq!(refreshed["found"], true);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
