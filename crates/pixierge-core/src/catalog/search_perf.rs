@@ -579,6 +579,7 @@ fn search_budget_at_fifty_thousand_items() {
     // the widest page, rather than inferred from snapshots before it.
     let sampler = RssSampler::start();
     let mut failures = Vec::new();
+    let mut measurements = Vec::new();
     println!("\nmeasurements");
     for (label, text, pattern) in shapes {
         let first = repo::search_items(connection, &root_uuid, text, pattern, PAGE_LIMIT, None)
@@ -594,6 +595,10 @@ fn search_budget_at_fifty_thousand_items() {
             first.folder_trails.len(),
             first.items.len()
         );
+        measurements.push(serde_json::json!({
+            "query": label, "page": "first", "p50Ms": first_stats.p50, "p95Ms": first_stats.p95,
+            "budgetMs": FIRST_PAGE_BUDGET_MS,
+        }));
         if first_stats.p95 > FIRST_PAGE_BUDGET_MS {
             failures.push(format!(
                 "{label}: first-page p95 {:.2}ms > {:.0}ms",
@@ -618,6 +623,10 @@ fn search_budget_at_fifty_thousand_items() {
             std::hint::black_box(page.items.len());
         }));
         println!("      next page {next_stats}");
+        measurements.push(serde_json::json!({
+            "query": label, "page": "next", "p50Ms": next_stats.p50, "p95Ms": next_stats.p95,
+            "budgetMs": NEXT_PAGE_BUDGET_MS,
+        }));
         if next_stats.p95 > NEXT_PAGE_BUDGET_MS {
             failures.push(format!(
                 "{label}: next-page p95 {:.2}ms > {:.0}ms",
@@ -655,6 +664,10 @@ fn search_budget_at_fifty_thousand_items() {
         println!(
             "  filename-only highly selective (\"photo_19999\"): total={total} | first page {selective}"
         );
+        measurements.push(serde_json::json!({
+            "query": "filename-only highly selective", "page": "first",
+            "p50Ms": selective.p50, "p95Ms": selective.p95, "budgetMs": FIRST_PAGE_BUDGET_MS,
+        }));
         if selective.p95 > FIRST_PAGE_BUDGET_MS {
             failures.push(format!(
                 "filename-only highly selective: first-page p95 {:.2}ms > {:.0}ms",
@@ -687,6 +700,19 @@ fn search_budget_at_fifty_thousand_items() {
 
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
+
+    if let Some(path) = std::env::var_os("PX_PERFORMANCE_REPORT") {
+        let report = serde_json::json!({
+            "check": "search-performance", "items": 50_000, "pageSize": PAGE_LIMIT,
+            "iterations": iterations, "warmup": warm, "rssPeakKiB": peak,
+            "measurements": measurements, "failures": failures,
+        });
+        std::fs::write(
+            path,
+            serde_json::to_vec_pretty(&report).expect("serialize performance report"),
+        )
+        .expect("write performance report");
+    }
 
     if !failures.is_empty() {
         panic!(

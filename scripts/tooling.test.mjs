@@ -4,7 +4,12 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { snapshot, runLogged, selection } from "./validate.mjs";
+import {
+  snapshot,
+  runLogged,
+  selection,
+  hasPerformanceMeasurement,
+} from "./validate.mjs";
 
 test("fingerprint detects dirty files, untracked files and deletion, but ignores generated evidence", () => {
   const dir = mkdtempSync(join(tmpdir(), "pixierge-evidence-"));
@@ -62,6 +67,53 @@ test("runner saves output and preserves failures and timeouts", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("performance gates are mandatory in full validation and selectable independently", () => {
+  const full = selection(["--full"], "darwin").names;
+  assert.ok(full.includes("search-performance"));
+  assert.ok(full.includes("thumbnail-performance"));
+  assert.ok(full.indexOf("storybook") < full.indexOf("thumbnail-performance"));
+  assert.deepEqual(selection(["search-performance"]).names, [
+    "search-performance",
+  ]);
+  assert.deepEqual(selection(["thumbnail-performance"]).names, [
+    "storybook",
+    "build",
+    "thumbnail-performance",
+  ]);
+  assert.throws(() =>
+    selection(["thumbnail-performance", "--pass-with-no-tests"]),
+  );
+});
+
+test("a performance report must contain real measurements", () => {
+  for (const check of ["thumbnail-performance", "search-performance"]) {
+    assert.equal(hasPerformanceMeasurement(check, { check }), false);
+  }
+  assert.equal(
+    hasPerformanceMeasurement("thumbnail-performance", {
+      check: "thumbnail-performance",
+      fixture: { unique: 120 },
+      peakDecodes: 2,
+      peakThumbnailURLs: 98,
+      maxMounted: 79,
+      thumbnailWidths: [512],
+    }),
+    true,
+  );
+  assert.equal(
+    hasPerformanceMeasurement("search-performance", {
+      check: "search-performance",
+      items: 50_000,
+      iterations: 100,
+      measurements: [
+        { page: "first", p95Ms: 52, budgetMs: 200 },
+        { page: "next", p95Ms: 39, budgetMs: 100 },
+      ],
+    }),
+    true,
+  );
 });
 
 test("validation selects native desktop smoke only on macOS", () => {

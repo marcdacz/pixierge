@@ -1060,6 +1060,7 @@ export function useCatalogSession(
         failSearchLoad(caught, request);
       }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- existing notification and search-return captures; review effect scheduling when changing session recovery.
   }, [
     appliedSearchRaw,
     bridge,
@@ -1920,6 +1921,7 @@ export function useCatalogSession(
         });
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- existing browse-window and reveal captures; review callback identity when changing navigation.
     [applyStatus, bridge, publishPages, publishRecovery],
   );
 
@@ -2232,6 +2234,7 @@ export function useCatalogSession(
         setPendingCancelJob(null);
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- existing status capture; review callback identity when changing status updates.
   }, [bridge, publishRecovery, refreshAfterTerminal, scans]);
 
   const retryImport = useCallback(async () => {
@@ -2626,6 +2629,7 @@ export function useCatalogSession(
         }
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- existing child-loading capture; review callback identity when changing folder expansion.
     [
       applyStatus,
       bridge,
@@ -2991,6 +2995,7 @@ export function useCatalogSession(
     } else {
       await bootstrap();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- existing child-loading capture; review effect scheduling when changing folder restoration.
   }, [bootstrap, recovery, refreshAfterTerminal, selectFolder]);
 
   const scan = root ? (scans[root.sourceId] ?? scanStatusOf(root)) : null;

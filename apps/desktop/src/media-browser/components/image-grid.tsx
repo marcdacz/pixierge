@@ -208,6 +208,7 @@ export function ImageGrid({
       Math.floor(node.scrollTop / previous.rowHeight) * previous.columns;
     node.scrollTop = Math.floor(anchor / layout.columns) * layout.rowHeight;
     measure();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- existing layout capture; review effect scheduling when changing grid layout.
   }, [layout.columns, layout.rowHeight, items.length, measure]);
   /** Focus a virtualized tile only once its node is actually mounted. */
   const register = useCallback((id: string, node: HTMLButtonElement | null) => {

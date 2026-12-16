@@ -29,9 +29,12 @@
     "validate": "node scripts/validate.mjs",
     "test:tooling": "node --test scripts/tooling.test.mjs",
     "demo:browser": "node scripts/demo.mjs",
-    "test:desktop": "node scripts/test-desktop.mjs"
+    "test:desktop": "node scripts/test-desktop.mjs",
+    "lint:frontend": "node ./node_modules/eslint/bin/eslint.js apps/desktop/src packages/ui/src --max-warnings=0",
+    "lint:rust": "node scripts/lint-rust.mjs"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.5",
     "@playwright/test": "^1.61.1",
     "@storybook/addon-a11y": "^10.5.7",
     "@storybook/react-vite": "^10.5.7",
@@ -41,12 +44,17 @@
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "axe-core": "^4.13.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
     "jsdom": "^29.1.1",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
     "prettier": "^3.7.4",
     "storybook": "^10.5.7",
     "typescript": "^6.0.3",
+    "typescript-eslint": "8.76.0",
     "vite": "^8.1.3",
     "vitest": "^4.1.9",
     "webdriverio": "^10.1.0"

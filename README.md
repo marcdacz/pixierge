@@ -94,10 +94,17 @@ npm run desktop:build -- --bundles app
 npm run preflight -- browser
 npm run validate -- unit
 npm run validate -- browser --grep "mobile navigation"
+npm run validate -- performance
 npm run validate -- --full
 ```
 
 A focused browser run uses existing app and Storybook builds; rebuild changed inputs first with `npm run validate -- build` and `npm run validate -- storybook`. `npm run test:browser` rebuilds both automatically. The full automated gate includes tooling tests, unit tests, types, formatting, app/Storybook builds, browser tests and Rust checks. On macOS it also runs the native desktop smoke suite and screenshot comparisons. Independent review and any lifecycle criteria outside those scenarios still require their own evidence.
+
+The full gate runs both existing performance budgets. Use `npm run validate -- search-performance` or `npm run validate -- thumbnail-performance` to run one budget. The thumbnail check builds the app and Storybook before running Chromium. Each check emits a measurement JSON file beside its log. The Performance workflow runs the two checks as separate macOS jobs and retains their reports.
+
+The local lint checks run with `npm run validate -- lint-frontend` and `npm run validate -- lint-rust`. Frontend lint covers production TypeScript and React, with type-aware rules, React Hooks checks and JSX accessibility rules. Rust lint covers all workspace targets. Install the pinned lint toolchain with `rustup toolchain install 1.97.1 --profile minimal --component clippy`.
+
+The existing React diagnostics are documented at their exact call sites, and the Rust baseline records exact diagnostic source text. New findings fail validation. Remove resolved lint suppressions with the fix. CI uses the same validator commands.
 
 The runner writes full logs and a JSON report under ignored `.local/validation/<run>/`. Reports identify commands, exit codes, durations, environment and a Git HEAD plus source fingerprint (including nonignored dirty/untracked files). Source changes during a run prevent a passing report. Relevant dependency/environment changes also invalidate prior evidence; reports are not an automatic acceptance gate or cache.
 

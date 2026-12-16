@@ -231,16 +231,20 @@ test("distinct local images keep thumbnail work and scrolling bounded", async ({
         ).map((img) => img.naturalWidth),
       };
     });
-    expect(result.peakDecodes).toBeLessThanOrEqual(2);
-    expect(result.peakThumbnailURLs).toBeLessThanOrEqual(98); // up to two in-flight completions before eviction
-    expect(result.thumbnailWidths.every((width) => width <= 512)).toBe(true);
-    expect(metrics.maxMounted).toBeLessThan(80);
     metrics = { ...metrics, ...result };
   } finally {
     sampling = false;
     await sampler;
   }
+  const budgets = {
+    peakDecodes: 2,
+    peakThumbnailURLs: 98,
+    thumbnailWidth: 512,
+    mountedExclusive: 80,
+  };
   const report = {
+    check: "thumbnail-performance",
+    budgets,
     measuredAt: new Date().toISOString(),
     browser: browser.version(),
     viewport: page.viewportSize(),
@@ -258,8 +262,20 @@ test("distinct local images keep thumbnail work and scrolling bounded", async ({
     "../../.devloop/frontend-shell/evidence/performance.json",
     JSON.stringify(report, null, 2),
   );
+  const output = process.env.PX_PERFORMANCE_REPORT;
+  if (output) await writeFile(output, JSON.stringify(report, null, 2));
   await testInfo.attach("performance", {
     body: JSON.stringify(report, null, 2),
     contentType: "application/json",
   });
+  expect(metrics.peakDecodes).toBeGreaterThan(0);
+  expect(metrics.peakDecodes).toBeLessThanOrEqual(budgets.peakDecodes);
+  expect(metrics.peakThumbnailURLs).toBeLessThanOrEqual(
+    budgets.peakThumbnailURLs,
+  );
+  expect(metrics.thumbnailWidths.length).toBeGreaterThan(0);
+  expect(Math.max(...metrics.thumbnailWidths)).toBeLessThanOrEqual(
+    budgets.thumbnailWidth,
+  );
+  expect(metrics.maxMounted).toBeLessThan(budgets.mountedExclusive);
 });

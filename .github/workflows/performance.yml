@@ -1,0 +1,56 @@
+name: Performance
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  search:
+    name: Search performance
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - run: npm run validate -- search-performance
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: search-performance
+          path: .local/validation/
+          include-hidden-files: true
+
+  thumbnails:
+    name: Thumbnail performance
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - run: npx --no-install playwright install chromium 2>&1 | tee .local/validation/chromium-install.log
+      - run: npm run validate -- thumbnail-performance
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: thumbnail-performance
+          path: .local/validation/
+          include-hidden-files: true
