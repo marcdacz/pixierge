@@ -27,6 +27,35 @@ export const checks = {
   ],
   rust: ["npm", ["run", "check:rust"]],
   "rust-format": ["npm", ["run", "format:rust:check"]],
+  "lint-frontend": ["npm", ["run", "lint:frontend"]],
+  "lint-rust": ["npm", ["run", "lint:rust"]],
+  "search-performance": [
+    "cargo",
+    [
+      "test",
+      "-p",
+      "pixierge-core",
+      "--release",
+      "--locked",
+      "--lib",
+      "catalog::search_perf::search_budget_at_fifty_thousand_items",
+      "--",
+      "--ignored",
+      "--exact",
+      "--nocapture",
+    ],
+  ],
+  "thumbnail-performance": [
+    "npm",
+    [
+      "run",
+      "test:browser",
+      "--workspace",
+      "@pixierge/desktop",
+      "--",
+      "performance.spec.ts",
+    ],
+  ],
   desktop: ["npm", ["run", "test:desktop"]],
 };
 
@@ -38,12 +67,24 @@ export function selection(args, platform = process.platform) {
       ),
       extra: [],
     };
+  if (args.length === 1 && args[0] === "performance")
+    return {
+      names: [
+        "search-performance",
+        "storybook",
+        "build",
+        "thumbnail-performance",
+      ],
+      extra: [],
+    };
   const [name, ...extra] = args;
+  if (name === "thumbnail-performance" && extra.length === 0)
+    return { names: ["storybook", "build", name], extra: [] };
   if (name === "desktop" && platform !== "darwin")
     throw new Error("Desktop smoke validation requires macOS.");
   if (!Object.hasOwn(checks, name) || (extra.length && name !== "browser"))
     throw new Error(
-      "Use --full, or scripts|unit|types|format|build|storybook|browser|rust|rust-format|desktop. Browser accepts Playwright arguments; build app and Storybook first.",
+      "Use --full, or scripts|unit|types|format|build|storybook|browser|rust|rust-format|lint-frontend|lint-rust|performance|search-performance|thumbnail-performance|desktop. Browser accepts Playwright arguments; build app and Storybook first.",
     );
   if (
     extra.some(
@@ -160,16 +201,37 @@ function failureDetail(result) {
   }
 }
 
+export function hasPerformanceMeasurement(name, report) {
+  if (report?.check !== name) return false;
+  if (name === "search-performance") {
+    return (
+      report.items === 50_000 &&
+      report.iterations === 100 &&
+      Array.isArray(report.measurements) &&
+      ["first", "next"].every((page) =>
+        report.measurements.some(
+          (row) =>
+            row?.page === page &&
+            Number.isFinite(row.p95Ms) &&
+            Number.isFinite(row.budgetMs),
+        ),
+      )
+    );
+  }
+  return (
+    name === "thumbnail-performance" &&
+    report.fixture?.unique === 120 &&
+    [report.peakDecodes, report.peakThumbnailURLs, report.maxMounted].every(
+      Number.isFinite,
+    ) &&
+    Array.isArray(report.thumbnailWidths) &&
+    report.thumbnailWidths.length > 0 &&
+    report.thumbnailWidths.every(Number.isFinite)
+  );
+}
+
 async function main() {
   const { names, extra } = selection(process.argv.slice(2));
-  // Preflight all selected dependencies before doing expensive builds.
-  let env = preflight(names.includes("browser") ? "browser" : "tooling");
-  if (
-    names.includes("rust") ||
-    names.includes("rust-format") ||
-    names.includes("desktop")
-  )
-    env = { ...env, ...preflight("desktop") };
   const directory = resolve(
     root,
     ".local/validation",
@@ -181,10 +243,10 @@ async function main() {
     node: process.version,
     platform: process.platform,
     arch: process.arch,
-    browser: env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || null,
-    developerDir: env.DEVELOPER_DIR || null,
+    browser: null,
+    developerDir: null,
     revision: snapshot(),
-    mode: names.length > 1 ? "full" : "focused",
+    mode: process.argv[2] === "--full" ? "full" : "focused",
     checks: [],
     status: "running",
   };
@@ -194,14 +256,77 @@ async function main() {
       mode: 0o600,
     });
   save();
+  let env;
+  try {
+    // Preflight all selected dependencies before doing expensive builds.
+    env = preflight(
+      names.some(
+        (name) => name === "browser" || name === "thumbnail-performance",
+      )
+        ? "browser"
+        : "tooling",
+    );
+    if (
+      names.includes("rust") ||
+      names.includes("rust-format") ||
+      names.includes("lint-rust") ||
+      names.includes("search-performance") ||
+      names.includes("desktop")
+    )
+      env = { ...env, ...preflight("desktop") };
+    report.browser = env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || null;
+    report.developerDir = env.DEVELOPER_DIR || null;
+  } catch (error) {
+    report.status = "failed";
+    report.reason = error.message;
+    report.finishedAt = new Date().toISOString();
+    save();
+    console.error(
+      `FAIL preflight: ${error.message} (${relative(root, reportPath)})`,
+    );
+    process.exitCode = 1;
+    return;
+  }
   for (const name of names) {
     const [command, args] = checks[name];
-    const actualArgs = [...args, ...(name === "browser" ? extra : [])];
+    const browserArgs =
+      report.mode === "full"
+        ? ["--grep-invert", "performance\\.spec\\.ts"]
+        : extra;
+    const actualArgs = [...args, ...(name === "browser" ? browserArgs : [])];
+    const measurementPath = name.endsWith("-performance")
+      ? resolve(directory, `${name}.json`)
+      : null;
     const result = await runLogged(command, actualArgs, {
-      env,
+      env: measurementPath
+        ? {
+            ...env,
+            PX_PERFORMANCE_REPORT: measurementPath,
+            PIXIERGE_PERF_ITERATIONS: "100",
+          }
+        : env,
       log: resolve(directory, `${name}.log`),
     });
-    report.checks.push({ name, command: [command, ...actualArgs], ...result });
+    if (measurementPath && result.exitCode === 0) {
+      try {
+        const measurement = JSON.parse(readFileSync(measurementPath, "utf8"));
+        if (!hasPerformanceMeasurement(name, measurement))
+          throw new Error("Unexpected measurement");
+      } catch (error) {
+        result.exitCode = 1;
+        console.error(
+          `Missing or invalid ${name} measurement: ${error.message}`,
+        );
+      }
+    }
+    report.checks.push({
+      name,
+      command: [command, ...actualArgs],
+      ...result,
+      ...(measurementPath
+        ? { measurement: relative(root, measurementPath) }
+        : {}),
+    });
     save();
     if (result.exitCode !== 0 || result.timedOut) {
       console.error(`FAIL ${name}: ${failureDetail(result)} (${result.log})`);

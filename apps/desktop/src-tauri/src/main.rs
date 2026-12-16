@@ -773,11 +773,9 @@ mod tests {
         let mut context = Context::from_waker(&waker);
         // The fake picker resolves immediately; a pending future is a bug.
         let mut future = unsafe { std::pin::Pin::new_unchecked(&mut future) };
-        loop {
-            match future.as_mut().poll(&mut context) {
-                Poll::Ready(value) => return value,
-                Poll::Pending => panic!("test future must not park"),
-            }
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("test future must not park"),
         }
     }
 
