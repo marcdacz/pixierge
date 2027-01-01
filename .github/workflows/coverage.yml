@@ -233,6 +233,8 @@ jobs:
           set -o pipefail
           rustup toolchain install 1.97.1 --profile minimal 2>&1 | tee .local/validation/rustup-setup.log
       - name: Run native desktop E2E
+        env:
+          PIXIERGE_E2E_ALLOW_NON_2X: "1"
         run: |
           set -o pipefail
           npm run validate -- desktop 2>&1 | tee .local/validation/native-macos-e2e.log
