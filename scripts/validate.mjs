@@ -29,6 +29,7 @@ export const checks = {
   "rust-format": ["npm", ["run", "format:rust:check"]],
   "lint-frontend": ["npm", ["run", "lint:frontend"]],
   "lint-rust": ["npm", ["run", "lint:rust"]],
+  coverage: ["npm", ["run", "coverage"]],
   "search-performance": [
     "cargo",
     [
@@ -84,7 +85,7 @@ export function selection(args, platform = process.platform) {
     throw new Error("Desktop smoke validation requires macOS.");
   if (!Object.hasOwn(checks, name) || (extra.length && name !== "browser"))
     throw new Error(
-      "Use --full, or scripts|unit|types|format|build|storybook|browser|rust|rust-format|lint-frontend|lint-rust|performance|search-performance|thumbnail-performance|desktop. Browser accepts Playwright arguments; build app and Storybook first.",
+      "Use --full, or scripts|unit|types|format|build|storybook|browser|rust|rust-format|lint-frontend|lint-rust|coverage|performance|search-performance|thumbnail-performance|desktop. Browser accepts Playwright arguments; build app and Storybook first.",
     );
   if (
     extra.some(
@@ -271,6 +272,7 @@ async function main() {
       names.includes("rust-format") ||
       names.includes("lint-rust") ||
       names.includes("search-performance") ||
+      names.includes("coverage") ||
       names.includes("desktop")
     )
       env = { ...env, ...preflight("desktop") };

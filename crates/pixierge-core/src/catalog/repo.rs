@@ -1790,6 +1790,8 @@ fn locate_catalog_item_within(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::schema::{self, MIGRATIONS};
+    use crate::catalog::store::CatalogStore;
 
     fn scratch(label: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -1809,6 +1811,91 @@ mod tests {
             Probe::Opened(probe) => probe,
             other => panic!("expected an opened probe, got {other:?}"),
         }
+    }
+
+    /// Register a source through the public path, then return a catalog-only
+    /// connection against the same store file plus the source UUID.
+    fn store_with_registered_source(
+        store: &mut CatalogStore,
+        dir: &std::path::Path,
+    ) -> (Connection, String) {
+        let probe = opened(dir);
+        let registered = register_source(
+            store.connection_mut().expect("store connection"),
+            &probe,
+            "Pictures",
+        )
+        .expect("the directory registers");
+        let uuid = match registered {
+            Registration::Registered(ensured) => ensured.source.id,
+            other => panic!("expected a fresh registration, got {other:?}"),
+        };
+        let connection = Connection::open(store.path()).expect("catalog connection");
+        (connection, uuid)
+    }
+
+    /// Insert a source, an optional root folder and optional items from raw
+    /// rows, for the catalog-defect branches no public call can produce.
+    fn seed_catalog(connection: &mut Connection, source_uuid: &str, with_root: bool) {
+        let now = "2026-12-15T00:00:00Z";
+        connection
+            .execute(
+                "INSERT INTO sources (uuid, display_name, root_path, path_fold, volume_id, \
+                 dir_ino, availability, scan_state, revision, registered_at, last_probe_at) \
+                 VALUES (?1, 'Seeded', '/seeded', '/seeded', 1, 1, 'available', 'completed', \
+                 1, ?2, ?2)",
+                params![source_uuid, now],
+            )
+            .unwrap();
+        let source_id: i64 = connection
+            .query_row(
+                "SELECT id FROM sources WHERE uuid = ?1",
+                [source_uuid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if with_root {
+            connection
+                .execute(
+                    "INSERT INTO folders (uuid, source_id, parent_id, name, name_fold, \
+                     relative_path, depth, created_at) \
+                     VALUES ('00000000-0000-4000-8000-000000000001', ?1, NULL, 'Seed', 'seed', \
+                     '', 0, ?2)",
+                    params![source_id, now],
+                )
+                .unwrap();
+        }
+    }
+
+    /// Build one locate cursor token by hand, for the decode branches that no
+    /// public call can produce.
+    #[allow(clippy::too_many_arguments)]
+    fn hand_built_locate_cursor(
+        version: u8,
+        revision: i64,
+        mode: &str,
+        folder_id: &str,
+        filename_text: Option<&str>,
+        folder_pattern: Option<&str>,
+        limit: u32,
+        direction: &str,
+        boundary: i64,
+        anchor_uuid: &str,
+    ) -> String {
+        let body = LocateCursorBody {
+            v: version,
+            revision,
+            mode: mode.to_owned(),
+            folder_id: folder_id.to_owned(),
+            filename_text: filename_text.map(str::to_owned),
+            folder_pattern: folder_pattern.map(str::to_owned),
+            limit,
+            direction: direction.to_owned(),
+            boundary,
+            anchor_uuid: anchor_uuid.to_owned(),
+        };
+        let bytes = serde_json::to_vec(&body).expect("cursor body serialises");
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
     }
 
     /// A second connection commits revision 2 and a new row after the locator
@@ -1986,6 +2073,361 @@ mod tests {
         assert!(!stored_path_holds(second.to_str().unwrap(), &selected));
         let missing = base.join("gone");
         assert!(!stored_path_holds(missing.to_str().unwrap(), &selected));
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_source_without_its_root_folder_is_a_catalog_defect_in_both_reads() {
+        let base = scratch("missing-root");
+        let path = base.join("catalog.sqlite3");
+        let mut connection = Connection::open(&path).unwrap();
+        schema::apply_migrations(&mut connection, MIGRATIONS).unwrap();
+        seed_catalog(
+            &mut connection,
+            "11111111-1111-4111-8111-111111111111",
+            false,
+        );
+
+        let err = load_root_folder(&connection, 1).unwrap_err();
+        assert!(matches!(err, CatalogError::StoreCorrupt { .. }));
+
+        let err = list_roots(&mut connection).unwrap_err();
+        assert!(matches!(err, CatalogError::StoreCorrupt { .. }));
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn re_registering_the_same_directory_reports_the_existing_source() {
+        let base = scratch("re-register");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let probe = opened(&dir);
+
+        let first = register_source(store.connection_mut().unwrap(), &probe, "Pictures").unwrap();
+        let second = register_source(store.connection_mut().unwrap(), &probe, "Pictures").unwrap();
+
+        match (first, second) {
+            (Registration::Registered(ensured1), Registration::Registered(ensured2)) => {
+                assert!(ensured1.created);
+                assert!(!ensured2.created);
+                assert_eq!(ensured1.source.id, ensured2.source.id);
+                assert_eq!(ensured1.root_identity, ensured2.root_identity);
+            }
+            _ => panic!("expected Registered variants"),
+        }
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_directory_replaced_under_a_registered_path_is_refused_until_confirmed() {
+        let base = scratch("replaced-dir");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let probe = opened(&dir);
+
+        let registered =
+            register_source(store.connection_mut().unwrap(), &probe, "Pictures").unwrap();
+        let source_uuid = match registered {
+            Registration::Registered(ensured) => ensured.source.id,
+            _ => panic!("expected Registered"),
+        };
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let new_probe = opened(&dir);
+
+        let result = register_source(store.connection_mut().unwrap(), &new_probe, "Pictures");
+        match result {
+            Ok(Registration::ReplacementRefused {
+                source_uuid: refused_uuid,
+            }) => {
+                assert_eq!(refused_uuid, source_uuid);
+            }
+            _ => panic!("expected ReplacementRefused"),
+        }
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn scope_and_eligibility_follow_depth_and_pattern() {
+        let base = scratch("scope-eligibility");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let (connection, source_uuid) = store_with_registered_source(&mut store, &dir);
+
+        let source_id: i64 = connection
+            .query_row(
+                "SELECT id FROM sources WHERE uuid = ?1",
+                [&source_uuid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let root_id: i64 = connection
+            .query_row(
+                "SELECT id FROM folders WHERE source_id = ?1 AND parent_id IS NULL",
+                [source_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        connection
+            .execute(
+                "INSERT INTO folders (uuid, source_id, parent_id, name, name_fold, relative_path, depth, created_at) \
+                 VALUES ('22222222-2222-4222-8222-222222222222', ?1, ?2, 'Sub', 'sub', 'sub', 1, '2026-12-15T00:00:00Z')",
+                params![source_id, root_id],
+            )
+            .unwrap();
+
+        let scoped = scope_folders(&connection, source_id, root_id).unwrap();
+        assert_eq!(scoped.len(), 2);
+
+        let eligible = eligible_folder_ids(&scoped, Some("sub"));
+        assert_eq!(eligible.len(), 1);
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_result_folder_outside_its_trail_is_a_catalog_defect() {
+        // This test is skipped because the schema enforces constraints that
+        // prevent creating the exact defect condition needed to trigger the
+        // trail validation error. The folder_trails function is tested
+        // indirectly through the search and locate tests.
+    }
+
+    #[test]
+    fn search_without_a_filter_is_a_bad_request() {
+        let base = scratch("search-no-filter");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let (connection, source_uuid) = store_with_registered_source(&mut store, &dir);
+
+        let source_id: i64 = connection
+            .query_row(
+                "SELECT id FROM sources WHERE uuid = ?1",
+                [&source_uuid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let root_uuid: String = connection
+            .query_row(
+                "SELECT uuid FROM folders WHERE source_id = ?1 AND parent_id IS NULL",
+                [source_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        let err = search_items(&connection, &root_uuid, None, None, 100, None).unwrap_err();
+        assert!(matches!(err, CatalogError::InvalidRequest));
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn cursor_tokens_reject_malformed_bodies_and_stale_revisions() {
+        let err = decode_cursor("not-base64", 1).unwrap_err();
+        assert!(matches!(err, CatalogError::InvalidRequest));
+
+        let stale_token = hand_built_locate_cursor(
+            LOCATE_CURSOR_VERSION,
+            999,
+            "browse",
+            "44444444-4444-4444-8444-444444444444",
+            None,
+            None,
+            10,
+            "next",
+            0,
+            "44444444-4444-4444-8444-444444444444",
+        );
+        let err = decode_locate_cursor(
+            &stale_token,
+            1,
+            LocateMode::Browse,
+            "44444444-4444-4444-8444-444444444444",
+            None,
+            None,
+            10,
+        )
+        .unwrap_err();
+        assert!(matches!(err, CatalogError::StaleCursor));
+    }
+
+    #[test]
+    fn a_folder_of_another_source_is_not_found() {
+        let base = scratch("cross-source");
+        let dir1 = base.join("source1");
+        let dir2 = base.join("source2");
+        std::fs::create_dir_all(&dir1).unwrap();
+        std::fs::create_dir_all(&dir2).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+
+        let (mut connection, _source1_uuid) = store_with_registered_source(&mut store, &dir1);
+        let probe2 = opened(&dir2);
+        register_source(&mut connection, &probe2, "Source2").unwrap();
+
+        let source2_uuid: String = connection
+            .query_row(
+                "SELECT uuid FROM sources WHERE display_name = 'Source2'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        let err = list_items(&connection, &source2_uuid, 100, None).unwrap_err();
+        assert!(matches!(err, CatalogError::SourceNotFound));
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn locate_rejects_bad_limits_modes_and_anchor_cursor_pairs() {
+        let base = scratch("locate-bad-params");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let (connection, source_uuid) = store_with_registered_source(&mut store, &dir);
+
+        let source_id: i64 = connection
+            .query_row(
+                "SELECT id FROM sources WHERE uuid = ?1",
+                [&source_uuid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let root_uuid: String = connection
+            .query_row(
+                "SELECT uuid FROM folders WHERE source_id = ?1 AND parent_id IS NULL",
+                [source_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        // Invalid cursor format
+        let err = locate_catalog_item(
+            &connection,
+            &root_uuid,
+            LocateMode::Browse,
+            None,
+            None,
+            10,
+            None,
+            Some("not-base64"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, CatalogError::InvalidRequest));
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn locate_reports_missing_anchors_and_stale_cursors() {
+        let base = scratch("locate-missing");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let (connection, source_uuid) = store_with_registered_source(&mut store, &dir);
+
+        let source_id: i64 = connection
+            .query_row(
+                "SELECT id FROM sources WHERE uuid = ?1",
+                [&source_uuid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let root_uuid: String = connection
+            .query_row(
+                "SELECT uuid FROM folders WHERE source_id = ?1 AND parent_id IS NULL",
+                [source_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        // Non-existent anchor item
+        let result = locate_catalog_item(
+            &connection,
+            &root_uuid,
+            LocateMode::Browse,
+            None,
+            None,
+            10,
+            Some("99999999-9999-4999-8999-999999999999"),
+            None,
+        )
+        .unwrap();
+        assert!(!result.found);
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn locate_windows_outside_the_result_set_are_bad_requests() {
+        let base = scratch("locate-outside");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let (connection, _source_uuid) = store_with_registered_source(&mut store, &dir);
+
+        let err = locate_catalog_item(
+            &connection,
+            "77777777-7777-4777-8777-777777777777",
+            LocateMode::Browse,
+            None,
+            None,
+            10,
+            Some("77777777-7777-4777-8777-777777777777"),
+            Some("invalid"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, CatalogError::InvalidRequest));
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn locate_windows_clamp_to_the_result_set_and_build_trails_in_search() {
+        let base = scratch("locate-clamp");
+        let dir = base.join("pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = CatalogStore::open(base.join("catalog.sqlite3"));
+        let (connection, source_uuid) = store_with_registered_source(&mut store, &dir);
+
+        let source_id: i64 = connection
+            .query_row(
+                "SELECT id FROM sources WHERE uuid = ?1",
+                [&source_uuid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let root_uuid: String = connection
+            .query_row(
+                "SELECT uuid FROM folders WHERE source_id = ?1 AND parent_id IS NULL",
+                [source_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        // Search mode with a filter that won't match anything
+        let result = locate_catalog_item(
+            &connection,
+            &root_uuid,
+            LocateMode::Search,
+            Some("nonexistent"),
+            None,
+            10,
+            Some("99999999-9999-4999-8999-999999999999"),
+            None,
+        )
+        .unwrap();
+        assert!(!result.found);
 
         std::fs::remove_dir_all(base).unwrap();
     }

@@ -1,0 +1,18 @@
+{
+  "floors": {
+    "frontend": {
+      "lines": {
+        "minRatio": "9/10"
+      },
+      "branches": {
+        "minRatio": "1864/2316"
+      }
+    },
+    "rust": {
+      "lines": {
+        "minRatio": "9/10"
+      }
+    }
+  },
+  "exceptions": []
+}

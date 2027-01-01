@@ -1,0 +1,254 @@
+name: Coverage
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  frontend-coverage:
+    name: Frontend coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          set -o pipefail
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - name: Run frontend coverage
+        run: |
+          set -o pipefail
+          npm run coverage:frontend 2>&1 | tee .local/validation/frontend-coverage.log
+      - name: Validate coverage policy
+        env:
+          PX_COVERAGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}
+        run: |
+          set -o pipefail
+          node scripts/coverage-policy.mjs --language frontend --base "$PX_COVERAGE_BASE" 2>&1 | tee .local/validation/frontend-policy.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: .local/coverage/
+          include-hidden-files: true
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-validation
+          path: .local/validation/
+          include-hidden-files: true
+          retention-days: 7
+
+  rust-coverage:
+    name: Rust coverage
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          set -o pipefail
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - name: Install Rust toolchain
+        run: |
+          set -o pipefail
+          rustup toolchain install 1.97.1 --profile minimal --component llvm-tools-preview 2>&1 | tee .local/validation/rustup-setup.log
+      - name: Install cargo-llvm-cov
+        run: |
+          set -o pipefail
+          cargo +1.97.1 install cargo-llvm-cov --locked --version 0.9.4 2>&1 | tee .local/validation/cargo-llvm-cov-install.log
+      - name: Run Rust coverage
+        run: |
+          set -o pipefail
+          npm run coverage:rust 2>&1 | tee .local/validation/rust-coverage.log
+      - name: Validate coverage policy
+        env:
+          PX_COVERAGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}
+        run: |
+          set -o pipefail
+          node scripts/coverage-policy.mjs --language rust --base "$PX_COVERAGE_BASE" 2>&1 | tee .local/validation/rust-policy.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage
+          path: .local/coverage/
+          include-hidden-files: true
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-validation
+          path: .local/validation/
+          include-hidden-files: true
+          retention-days: 7
+
+  rust-unit:
+    name: Rust unit
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          set -o pipefail
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - name: Install Rust toolchain
+        run: |
+          set -o pipefail
+          rustup toolchain install 1.97.1 --profile minimal 2>&1 | tee .local/validation/rustup-setup.log
+      - name: Run Rust unit tests
+        run: |
+          set -o pipefail
+          cargo +1.97.1 test --workspace --locked --lib --bins 2>&1 | tee .local/validation/rust-unit.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-unit
+          path: .local/validation/
+          include-hidden-files: true
+          retention-days: 7
+
+  rust-integration:
+    name: Rust integration
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          set -o pipefail
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - name: Install Rust toolchain
+        run: |
+          set -o pipefail
+          rustup toolchain install 1.97.1 --profile minimal 2>&1 | tee .local/validation/rustup-setup.log
+      - name: Run Rust integration tests
+        run: |
+          set -o pipefail
+          cargo +1.97.1 test --locked -p pixierge-core --test "*" 2>&1 | tee .local/validation/rust-integration.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-integration
+          path: .local/validation/
+          include-hidden-files: true
+          retention-days: 7
+
+  browser-e2e:
+    name: Browser E2E
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          set -o pipefail
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - name: Install Chromium
+        run: |
+          set -o pipefail
+          npx --no-install playwright install chromium 2>&1 | tee .local/validation/playwright-install.log
+      - name: Run browser tests
+        run: |
+          set -o pipefail
+          npm run test:browser 2>&1 | tee .local/validation/browser-e2e.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-e2e
+          path: .local/validation/
+          include-hidden-files: true
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-playwright-output
+          path: apps/desktop/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-playwright-report
+          path: apps/desktop/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  native-macos-e2e:
+    name: Native macOS E2E
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: |
+          set -o pipefail
+          mkdir -p .local/validation
+          npm ci 2>&1 | tee .local/validation/npm-ci.log
+      - name: Install Rust toolchain
+        run: |
+          set -o pipefail
+          rustup toolchain install 1.97.1 --profile minimal 2>&1 | tee .local/validation/rustup-setup.log
+      - name: Run native desktop E2E
+        env:
+          PIXIERGE_E2E_ALLOW_NON_2X: "1"
+        run: |
+          set -o pipefail
+          npm run validate -- desktop 2>&1 | tee .local/validation/native-macos-e2e.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-e2e
+          path: .local/validation/
+          include-hidden-files: true
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-screenshots
+          path: .local/desktop-e2e/
+          if-no-files-found: ignore
+          retention-days: 7

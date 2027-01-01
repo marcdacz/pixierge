@@ -606,4 +606,363 @@ mod tests {
             other => panic!("unexpected state {other:?}"),
         }
     }
+
+    #[test]
+    fn accessors_describe_the_state_and_only_a_ready_store_holds_a_connection() {
+        let scratch = Scratch::new("accessors");
+        let path = scratch.path().join("catalog.sqlite3");
+        let mut store = CatalogStore::open(&path);
+        assert_eq!(store.path(), path);
+        assert_eq!(
+            store.state(),
+            &StoreState::Ready {
+                schema_version: schema::CURRENT_SCHEMA_VERSION
+            }
+        );
+        let status = store.status();
+        assert_eq!(status.state, "ready");
+        assert_eq!(status.schema_version, Some(schema::CURRENT_SCHEMA_VERSION));
+        assert_eq!(status.detail, None);
+        assert!(!store.rebuild_allowed());
+        assert!(store.connection().is_ok());
+        assert!(store.connection_mut().is_ok());
+
+        // Every non-ready state answers with its own error and never hands out
+        // a connection.
+        let mut corrupt = CatalogStore::open(corrupt_file(&scratch, "accessors-corrupt"));
+        match corrupt.state() {
+            StoreState::Corrupt { detail } => {
+                assert!(
+                    detail.contains("not a readable SQLite database"),
+                    "{detail}"
+                );
+            }
+            other => panic!("unexpected state {other:?}"),
+        }
+        assert_eq!(corrupt.status().state, "corrupt");
+        assert_eq!(corrupt.status().schema_version, None);
+        assert!(corrupt.rebuild_allowed());
+        assert!(matches!(
+            corrupt.connection(),
+            Err(CatalogError::StoreCorrupt { .. })
+        ));
+        assert!(matches!(
+            corrupt.connection_mut(),
+            Err(CatalogError::StoreCorrupt { .. })
+        ));
+
+        let unavailable = CatalogStore::unavailable(path.clone(), "no app data");
+        assert_eq!(unavailable.status().state, "unavailable");
+        assert!(!unavailable.rebuild_allowed());
+        assert!(matches!(
+            unavailable.connection(),
+            Err(CatalogError::StoreUnavailable { .. })
+        ));
+        let mut unavailable = unavailable;
+        assert!(matches!(
+            unavailable.connection_mut(),
+            Err(CatalogError::StoreUnavailable { .. })
+        ));
+
+        let newer = newer_schema_store(&scratch, "accessors-newer");
+        assert!(matches!(
+            newer.state(),
+            StoreState::VersionUnsupported { found: 7 }
+        ));
+        assert_eq!(newer.status().state, "versionUnsupported");
+        assert!(!newer.rebuild_allowed());
+        assert!(matches!(
+            newer.connection(),
+            Err(CatalogError::StoreVersionUnsupported { found: 7 })
+        ));
+        let mut newer = newer;
+        assert!(matches!(
+            newer.connection_mut(),
+            Err(CatalogError::StoreVersionUnsupported { found: 7 })
+        ));
+    }
+
+    /// A file that is not a SQLite database at all: the open must classify it
+    /// as corrupt rather than fail or panic.
+    #[test]
+    fn a_file_that_is_not_a_database_is_classified_corrupt() {
+        let scratch = Scratch::new("not-a-database");
+        let path = corrupt_file(&scratch, "not-a-database");
+        let store = CatalogStore::open(&path);
+        match store.state() {
+            StoreState::Corrupt { detail } => {
+                assert!(
+                    detail.starts_with("The library store is not a readable SQLite database."),
+                    "{detail}"
+                );
+            }
+            other => panic!("unexpected state {other:?}"),
+        }
+        assert_eq!(store.status().state, "corrupt");
+    }
+
+    #[test]
+    fn orphan_sidecars_without_a_catalog_file_are_incomplete() {
+        let scratch = Scratch::new("orphan-sidecar");
+        let path = scratch.path().join("catalog.sqlite3");
+        fs::write(sidecar_path(&path, "-wal"), b"orphan-wal").unwrap();
+        let store = CatalogStore::open(&path);
+        match store.state() {
+            StoreState::Corrupt { detail } => assert_eq!(
+                detail,
+                "The library store is incomplete: a sidecar file exists without the catalog file."
+            ),
+            other => panic!("unexpected state {other:?}"),
+        }
+        // The orphan must survive the open untouched.
+        assert!(!path.exists());
+        assert!(sidecar_path(&path, "-wal").exists());
+    }
+
+    #[test]
+    fn tables_without_a_schema_version_are_corrupt() {
+        let scratch = Scratch::new("no-version");
+        let path = scratch.path().join("catalog.sqlite3");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch("CREATE TABLE stray (id INTEGER PRIMARY KEY);")
+                .unwrap();
+            // user_version stays 0, so the store has tables but no version.
+            assert_eq!(schema::user_version(&connection).unwrap(), 0);
+            assert_eq!(schema::table_count(&connection).unwrap(), 1);
+        }
+        let store = CatalogStore::open(&path);
+        match store.state() {
+            StoreState::Corrupt { detail } => assert_eq!(
+                detail,
+                "The library store has tables but no schema version."
+            ),
+            other => panic!("unexpected state {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_versioned_store_missing_required_tables_is_corrupt() {
+        let scratch = Scratch::new("missing-tables");
+        let path = scratch.path().join("catalog.sqlite3");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch("CREATE TABLE sources (id INTEGER PRIMARY KEY);")
+                .unwrap();
+            connection.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let store = CatalogStore::open(&path);
+        match store.state() {
+            StoreState::Corrupt { detail } => assert_eq!(
+                detail,
+                "The library store is missing required tables: folders, scan_runs, items."
+            ),
+            other => panic!("unexpected state {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rebuild_refuses_every_state_except_corrupt() {
+        let scratch = Scratch::new("rebuild-refusals");
+        let path = scratch.path().join("catalog.sqlite3");
+
+        // A ready store refuses: there is nothing damaged to preserve.
+        let mut ready = CatalogStore::open(&path);
+        assert_eq!(ready.rebuild(), Err(CatalogError::InvalidRequest));
+
+        // An unavailable store refuses with its own detail.
+        let mut unavailable = CatalogStore::unavailable(path.clone(), "no app data");
+        assert_eq!(
+            unavailable.rebuild(),
+            Err(CatalogError::StoreUnavailable {
+                detail: "no app data".to_owned()
+            })
+        );
+
+        // A newer schema is always refused, never rebuilt.
+        let mut newer = newer_schema_store(&scratch, "rebuild-refusals");
+        assert_eq!(
+            newer.rebuild(),
+            Err(CatalogError::StoreVersionUnsupported { found: 7 })
+        );
+        assert!(matches!(
+            newer.state(),
+            StoreState::VersionUnsupported { found: 7 }
+        ));
+    }
+
+    #[test]
+    fn rebuild_preserves_the_damaged_file_and_replaces_it_with_a_fresh_store() {
+        let scratch = Scratch::new("rebuild-success");
+        let damaged = corrupt_file(&scratch, "rebuild-success");
+        let mut store = CatalogStore::open(&damaged);
+        assert!(store.rebuild_allowed());
+
+        let backup_name = store.rebuild().expect("a corrupt store rebuilds");
+        assert!(backup_name.contains(".corrupt-"), "{backup_name}");
+        let backup = scratch.path().join(&backup_name);
+        assert!(backup.exists(), "the damaged file must be preserved");
+        assert_eq!(fs::read(&backup).unwrap(), b"not a database");
+
+        // The replacement is a usable v1 store, and the damaged bytes are gone
+        // from the original path.
+        assert!(matches!(
+            store.state(),
+            StoreState::Ready { schema_version: 1 }
+        ));
+        let connection = store.connection().unwrap();
+        assert_eq!(
+            schema::user_version(connection).unwrap(),
+            schema::CURRENT_SCHEMA_VERSION
+        );
+        assert!(schema::missing_tables(connection).unwrap().is_empty());
+        // The fresh database carries its own WAL; the damaged stem was
+        // replaced by the rename, so no second claim remains beside it.
+        let claims: Vec<_> = fs::read_dir(scratch.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".corrupt-"))
+            .collect();
+        assert_eq!(claims.len(), 1, "exactly one preserved copy: {claims:?}");
+
+        // A second rebuild of a second damaged file allocates a distinct name
+        // and preserves both copies.
+        fs::write(&damaged, b"damaged again").unwrap();
+        let mut again = CatalogStore::open(&damaged);
+        assert!(again.rebuild_allowed());
+        let second = again.rebuild().expect("the second damaged file rebuilds");
+        assert_ne!(second, backup_name);
+        assert!(scratch.path().join(&second).exists());
+        assert!(scratch.path().join(&backup_name).exists());
+    }
+
+    #[test]
+    fn rebuild_of_a_store_with_nothing_left_to_preserve_reports_no_preservation() {
+        let scratch = Scratch::new("rebuild-empty");
+        let damaged = corrupt_file(&scratch, "rebuild-empty");
+        let mut store = CatalogStore::open(&damaged);
+        assert!(store.rebuild_allowed());
+        // Remove the damaged file after classification: rebuild then has no
+        // file or sidecar to preserve and must not pretend otherwise.
+        fs::remove_file(&damaged).unwrap();
+        assert_eq!(
+            store.rebuild(),
+            Err(CatalogError::StoreUnavailable {
+                detail: "the store has no file or sidecar to preserve".to_owned()
+            })
+        );
+        match store.state() {
+            StoreState::Unavailable { detail } => {
+                assert_eq!(detail, "the store has no file or sidecar to preserve");
+            }
+            other => panic!("unexpected state {other:?}"),
+        }
+        // No backup file may be left behind by the failed preservation.
+        let entries: Vec<_> = fs::read_dir(scratch.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name())
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "a failed preservation leaves no stray files: {entries:?}"
+        );
+    }
+
+    #[test]
+    fn rebuild_preserves_orphan_sidecars_when_the_database_is_gone() {
+        let scratch = Scratch::new("rebuild-orphan");
+        let path = scratch.path().join("catalog.sqlite3");
+        fs::write(sidecar_path(&path, "-wal"), b"orphan-wal").unwrap();
+        let mut store = CatalogStore::open(&path);
+        assert!(store.rebuild_allowed());
+
+        let backup_name = store.rebuild().expect("orphan sidecars rebuild");
+        assert!(backup_name.contains(".corrupt-"), "{backup_name}");
+        // The sidecar was preserved under the backup stem, the empty claim
+        // removed, and the store is Ready for a fresh database.
+        let preserved = sidecar_path(&scratch.path().join(&backup_name), "-wal");
+        assert_eq!(fs::read(&preserved).unwrap(), b"orphan-wal");
+        // The original path now holds a fresh database whose WAL is its own,
+        // not the preserved orphan.
+        assert!(path.exists());
+        assert!(matches!(
+            store.state(),
+            StoreState::Ready { schema_version: 1 }
+        ));
+    }
+
+    #[test]
+    fn a_running_scan_is_interrupted_when_the_store_reopens() {
+        let scratch = Scratch::new("interrupted-runs");
+        let path = scratch.path().join("catalog.sqlite3");
+        {
+            // Seed a source with a surviving running scan before any store
+            // handle exists, so the next open performs the sweep.
+            let mut connection = Connection::open(&path).unwrap();
+            schema::apply_migrations(&mut connection, schema::MIGRATIONS).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO sources (uuid, display_name, root_path, path_fold, volume_id, \
+                     dir_ino, availability, scan_state, revision, registered_at, last_probe_at) \
+                     VALUES ('11111111-1111-1111-1111-111111111111', 'Root', '/root', '/root', \
+                     1, 1, 'available', 'running', 0, '2026-12-11T09:40:02Z', NULL)",
+                    [],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO scan_runs (uuid, source_id, state, started_at) \
+                     VALUES ('22222222-2222-2222-2222-222222222222', 1, 'running', \
+                     '2026-12-11T09:40:02Z')",
+                    [],
+                )
+                .unwrap();
+        }
+
+        // A fresh open sweeps the surviving running run into interrupted.
+        let reopened = CatalogStore::open(&path);
+        let connection = reopened.connection().unwrap();
+        let run_state: String = connection
+            .query_row("SELECT state FROM scan_runs WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(run_state, "interrupted");
+        let source_state: String = connection
+            .query_row("SELECT scan_state FROM sources WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(source_state, "interrupted");
+        let finished: Option<String> = connection
+            .query_row(
+                "SELECT finished_at FROM scan_runs WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(finished.is_some(), "the interrupted run is stamped");
+    }
+
+    /// Write bytes that are not a SQLite database and return the path.
+    fn corrupt_file(scratch: &Scratch, label: &str) -> PathBuf {
+        let path = scratch.path().join(format!("corrupt-{label}.sqlite3"));
+        fs::write(&path, b"not a database").unwrap();
+        path
+    }
+
+    /// A store stamped with a schema version newer than this build.
+    fn newer_schema_store(scratch: &Scratch, label: &str) -> CatalogStore {
+        let path = scratch.path().join(format!("newer-{label}.sqlite3"));
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(schema::SCHEMA_V1).unwrap();
+            connection.pragma_update(None, "user_version", 7).unwrap();
+        }
+        CatalogStore::open(&path)
+    }
 }

@@ -31,7 +31,11 @@
     "demo:browser": "node scripts/demo.mjs",
     "test:desktop": "node scripts/test-desktop.mjs",
     "lint:frontend": "node ./node_modules/eslint/bin/eslint.js apps/desktop/src packages/ui/src --max-warnings=0",
-    "lint:rust": "node scripts/lint-rust.mjs"
+    "lint:rust": "node scripts/lint-rust.mjs",
+    "coverage:frontend": "vitest run --coverage --config vitest.coverage.config.mts",
+    "coverage:rust": "node scripts/coverage-rust.mjs",
+    "coverage:policy": "node scripts/coverage-policy.mjs",
+    "coverage": "npm run coverage:frontend && npm run coverage:rust && npm run coverage:policy"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
@@ -43,6 +47,7 @@
     "@types/node": "^24.19.4",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@vitest/coverage-v8": "4.1.12",
     "axe-core": "^4.13.0",
     "eslint": "9.39.5",
     "eslint-plugin-jsx-a11y": "6.10.2",

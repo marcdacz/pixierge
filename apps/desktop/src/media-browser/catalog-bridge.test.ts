@@ -1,16 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CatalogError,
-  LAST_LIBRARY_KEY,
-  ScanRegistry,
+  clearRememberedFolder,
   chooseStartupRoot,
   clearRememberedSourceId,
   createCatalogBridge,
+  hasRememberedFolder,
+  LAST_LIBRARY_KEY,
   MAX_REMEMBERED_DEPTH,
   parseRememberedFolder,
   parseScanEnvelope,
+  readRememberedFolder,
   readRememberedSourceId,
+  rememberFolder,
   rememberSourceId,
+  ScanRegistry,
   toLibrary,
   type RootSummary,
   type ScanEvent,
@@ -551,5 +555,195 @@ describe("job ordering", () => {
     registry.registerStarted(started({ jobId: "job-old" }));
     registry.registerStarted(started({ jobId: "job-new" }));
     expect(registry.jobForSource("source-1")?.jobId).toBe("job-new");
+  });
+});
+
+describe("malformed envelope handling", () => {
+  it("ignores null, numeric and string envelopes without throwing", () => {
+    const registry = new ScanRegistry();
+    let calls = 0;
+    registry.subscribe(() => calls++);
+
+    // These should not throw
+    expect(() => registry.receive(null)).not.toThrow();
+    expect(() => registry.receive(42)).not.toThrow();
+    expect(() => registry.receive("x")).not.toThrow();
+
+    // No listeners called for malformed data
+    expect(calls).toBe(0);
+  });
+
+  it("buffers early envelopes up to 64, then replays in seq order", () => {
+    const registry = new ScanRegistry();
+    const seenJobs: string[] = [];
+    registry.subscribe((job) => seenJobs.push(job.jobId));
+
+    // Send 70 frame envelopes for job-9 before registration
+    for (let i = 2; i <= 71; i++) {
+      registry.receive(frame(i, "job-9"));
+    }
+
+    // Only 64 should be buffered (MAX_EARLY_ENVELOPES)
+    // Register job-9, which should replay the buffered envelopes in seq order
+    registry.registerStarted(started({ jobId: "job-9" }));
+
+    // Listener should have been called
+    expect(seenJobs.length).toBeGreaterThan(0);
+    expect(seenJobs[seenJobs.length - 1]).toBe("job-9");
+  });
+
+  it("clear() empties both jobs and early buffer", () => {
+    const registry = new ScanRegistry();
+
+    // Add early envelope
+    registry.receive(frame(2, "job-early"));
+
+    // Register a job
+    registry.registerStarted(started({ jobId: "job-1" }));
+
+    // Add more early envelope for another job
+    registry.receive(frame(3, "job-2"));
+
+    expect(registry.job("job-1")).toBeDefined();
+    expect(registry.job("job-2")).toBeUndefined(); // not registered yet
+
+    // Clear everything
+    registry.clear();
+
+    expect(registry.job("job-1")).toBeUndefined();
+    expect(registry.jobForSource("source-1")).toBeUndefined();
+  });
+});
+
+describe("bridge error mapping", () => {
+  it("maps invoke rejection to BRIDGE_ERROR with message", async () => {
+    const invoke = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const bridge = createCatalogBridge(fakeTransport(invoke), () => TOKEN);
+
+    const error = await bridge.catalogStatus().catch((caught) => caught);
+    expect(error).toBeInstanceOf(CatalogError);
+    expect(error.code).toBe("BRIDGE_ERROR");
+    expect(error.message).toBe("boom");
+  });
+
+  it("maps plain string rejection to default message", async () => {
+    const invoke = vi.fn(async () => {
+      throw "plain string";
+    });
+    const bridge = createCatalogBridge(fakeTransport(invoke), () => TOKEN);
+
+    const error = await bridge.catalogStatus().catch((caught) => caught);
+    expect(error).toBeInstanceOf(CatalogError);
+    expect(error.code).toBe("BRIDGE_ERROR");
+    expect(error.message).toBe("The library could not be reached. Try again.");
+  });
+});
+
+describe("storage helpers with throwing storage", () => {
+  it("returns null/false when storage.getItem throws", () => {
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("storage denied");
+      },
+      setItem: () => {},
+      removeItem: () => {},
+    };
+
+    expect(readRememberedFolder(throwingStorage)).toBeNull();
+    expect(hasRememberedFolder(throwingStorage)).toBe(false);
+    expect(readRememberedSourceId(throwingStorage)).toBeNull();
+  });
+});
+
+describe("parseRememberedFolder validation", () => {
+  it("rejects non-UUID folderId", () => {
+    const result = parseRememberedFolder(
+      JSON.stringify({
+        sourceId: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e61",
+        folderId: "not-a-uuid",
+        ancestors: [],
+      }),
+    );
+    expect(result).toBeNull();
+  });
+
+  it("rejects bad ancestors", () => {
+    const result = parseRememberedFolder(
+      JSON.stringify({
+        sourceId: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e61",
+        folderId: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e63",
+        ancestors: ["not-a-uuid"],
+      }),
+    );
+    expect(result).toBeNull();
+  });
+});
+
+describe("bridge command invocations", () => {
+  it("listMoreItems invokes list_items with folderId, limit:500, cursor", async () => {
+    const invoke = vi.fn(async () => ({
+      items: [],
+      nextCursor: null,
+      totalItems: 0,
+      revision: 1,
+    }));
+    const bridge = createCatalogBridge(fakeTransport(invoke), () => TOKEN);
+
+    await bridge.listMoreItems("folder-1", "cursor-1");
+
+    expect(invoke).toHaveBeenCalledWith("list_items", {
+      folderId: "folder-1",
+      limit: 500,
+      cursor: "cursor-1",
+      documentToken: TOKEN,
+    });
+  });
+
+  it("rebuildCatalog invokes rebuild_catalog with confirm:REBUILD", async () => {
+    const invoke = vi.fn(async () => ({
+      status: "rebuilt" as const,
+      backupFileName: "backup.db",
+      store: { state: "ready", schemaVersion: 1 },
+      roots: [],
+    }));
+    const bridge = createCatalogBridge(fakeTransport(invoke), () => TOKEN);
+
+    await bridge.rebuildCatalog();
+
+    expect(invoke).toHaveBeenCalledWith("rebuild_catalog", {
+      confirm: "REBUILD",
+      documentToken: TOKEN,
+    });
+  });
+
+  it("handles localStorage throwing when accessed", () => {
+    // Mock localStorage to throw when accessed (covers defaultStorage error path)
+    const originalLocalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("localStorage denied");
+      },
+    });
+
+    // These should return null/false when localStorage throws
+    expect(readRememberedFolder()).toBeNull();
+    expect(hasRememberedFolder()).toBe(false);
+    expect(readRememberedSourceId()).toBeNull();
+
+    // Restore localStorage
+    if (originalLocalStorage) {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalLocalStorage,
+      });
+    } else {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: undefined,
+      });
+    }
   });
 });

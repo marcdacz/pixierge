@@ -10,8 +10,10 @@ import {
   type ErrorEnvelope,
   type FolderSummary,
   type ItemSummary,
+  type LocateCatalogItemPayload,
   type RootSummary,
   type ScanEvent,
+  type SearchItemsPayload,
   type Transport,
 } from "./catalog-bridge";
 import { restoreFolderPages, useCatalogSession } from "./use-catalog-session";
@@ -111,6 +113,18 @@ type Host = {
   /** Consumed one per add_library call; an envelope entry is thrown. */
   addQueue?: Array<AddLibraryPayload | ErrorEnvelope>;
   started?: ScanEvent;
+  /** Thrown instead of the scan_source reply. */
+  scanError?: ErrorEnvelope;
+  /** Search queue: payloads or errors consumed in call order. */
+  searchQueue?: Array<SearchItemsPayload | ErrorEnvelope>;
+  /** Search deferral gates: one per search_items call before payload. */
+  searchDeferQueue?: Promise<void>[];
+  /** Locate queue: payloads or errors consumed in call order. */
+  locateQueue?: Array<LocateCatalogItemPayload | ErrorEnvelope>;
+  /** Locate deferral gates: one per locate_catalog_item call before payload. */
+  locateDeferQueue?: Promise<void>[];
+  /** Thrown instead of the rebuild_catalog reply. */
+  rebuildError?: ErrorEnvelope;
 };
 
 function harness(initial: Host) {
@@ -200,6 +214,7 @@ function harness(initial: Host) {
         }
         case "scan_source":
           if (data.scanSourceDefer) await data.scanSourceDefer;
+          if (data.scanError) throw data.scanError;
           return (
             data.startedQueue?.shift() ??
             data.started ??
@@ -212,12 +227,29 @@ function harness(initial: Host) {
           }
           return { status: "cancelling", jobId: args?.jobId };
         case "rebuild_catalog":
+          if (data.rebuildError) throw data.rebuildError;
           return {
             status: "rebuilt",
             backupFileName: "catalog.corrupt-x.sqlite3",
             store: { state: "ready", schemaVersion: 1 },
             roots: [],
           };
+        case "search_items": {
+          // Consume this call's own response first so the gate holds THAT
+          // payload; a queued payload belongs to exactly one invocation.
+          const response = data.searchQueue?.shift();
+          const gate = data.searchDeferQueue?.shift();
+          if (gate) await gate;
+          if (response && "code" in response) throw response;
+          return response;
+        }
+        case "locate_catalog_item": {
+          const response = data.locateQueue?.shift();
+          const gate = data.locateDeferQueue?.shift();
+          if (gate) await gate;
+          if (response && "code" in response) throw response;
+          return response;
+        }
         default:
           throw {
             code: "INVALID_REQUEST",
@@ -3758,5 +3790,1388 @@ describe("completion retained across a same-source handoff", () => {
       "a2",
     ]);
     expect(result.current.recovery).toBeNull();
+  });
+});
+
+describe("search session", () => {
+  const okStatus = (): CatalogStatusPayload => ({
+    status: "ok",
+    store: { state: "ready", schemaVersion: 1 },
+    capabilities: { fileActions: false, multipleRoots: true },
+    roots: [root("a")],
+  });
+
+  const searchPage = (
+    items: ItemSummary[],
+    nextCursor: string | null = null,
+    totalMatches?: number,
+    folderTrails: Record<string, FolderSummary[]> = {},
+  ): SearchItemsPayload => ({
+    items,
+    nextCursor,
+    totalMatches,
+    folderTrails: Object.fromEntries(
+      Object.entries(folderTrails).map(([key, folders]) => [
+        key,
+        folders.map((folder) => ({ id: folder.id, name: folder.name })),
+      ]),
+    ),
+    revision: 1,
+  });
+
+  it("issues first-page search with parsed query and folder scope", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      items: [],
+      searchQueue: [
+        searchPage(
+          [item("s1", "folder-x"), item("s2", "folder-x")],
+          "cursor-2",
+          42,
+          {
+            "folder-x": [folder("folder-x", "root-a")],
+          },
+        ),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch('folder:"Trips/20*" Shared'));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    const searchCalls = host.calls.filter(
+      (call) => call.command === "search_items",
+    );
+    expect(searchCalls).toHaveLength(1);
+    expect(searchCalls[0]?.args).toMatchObject({
+      documentToken: TOKEN,
+      folderId: "root-a",
+      filenameText: "Shared",
+      folderPattern: "Trips/20*",
+      limit: 100,
+      cursor: null,
+    });
+
+    expect(result.current.searchItems.map((entry) => entry.id)).toEqual([
+      "s1",
+      "s2",
+    ]);
+    expect(result.current.searchTrails).toMatchObject({
+      "folder-x": [{ id: "folder-x", name: "folder-x" }],
+    });
+    expect(result.current.searchTotal).toBe(42);
+    expect(result.current.searchNextCursor).toBe("cursor-2");
+    expect(result.current.appliedSearch).toBe('folder:"Trips/20*" Shared');
+    expect(result.current.searchPending).toBe(false);
+    expect(result.current.searchBusy).toBe(false);
+  });
+
+  it("debounces rapid input changes and issues one search for the final value", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [searchPage([item("s-final", "root-a")], null, 1)],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("first"));
+    act(() => result.current.setSearch("second"));
+    act(() => result.current.setSearch("final"));
+
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    const searchCalls = host.calls.filter(
+      (call) => call.command === "search_items",
+    );
+    expect(searchCalls).toHaveLength(1);
+    expect(searchCalls[0]?.args?.filenameText).toBe("final");
+    expect(result.current.searchItems.map((entry) => entry.id)).toEqual([
+      "s-final",
+    ]);
+  });
+
+  it("drops a late reply when a newer query supersedes the first", async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchDeferQueue: [firstGate],
+      searchQueue: [
+        searchPage([item("old", "root-a")], null, 1),
+        searchPage([item("new", "root-a")], null, 2),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("first query"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("loading"), {
+      timeout: 600,
+    });
+
+    // Wait for the first search to be in flight
+    const firstCalls = host.calls.filter(
+      (call) => call.command === "search_items",
+    );
+    expect(firstCalls).toHaveLength(1);
+
+    // Change to second query - this will trigger a new search after debounce
+    act(() => result.current.setSearch("second query"));
+
+    // Wait for debounce (200ms) and second search to start
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    // Verify the second search has been called
+    const secondCalls = host.calls.filter(
+      (call) => call.command === "search_items",
+    );
+    expect(secondCalls).toHaveLength(2);
+
+    // Now release the first gate - it should be ignored due to sequence check
+    releaseFirst();
+
+    // Wait for completions
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 1000,
+    });
+
+    // Only the new results should appear
+    expect(result.current.searchItems.map((entry) => entry.id)).toEqual([
+      "new",
+    ]);
+    expect(result.current.appliedSearch).toBe("second query");
+  });
+
+  it("clears search immediately and ignores late replies after clearing", async () => {
+    let releaseLate!: () => void;
+    const lateGate = new Promise<void>((resolve) => {
+      releaseLate = resolve;
+    });
+
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchDeferQueue: [lateGate],
+      searchQueue: [searchPage([item("late", "root-a")], null, 1)],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("pending query"));
+
+    // Wait for the search to be in flight (status loading, 1 call)
+    await waitFor(() => expect(result.current.searchStatus).toBe("loading"), {
+      timeout: 600,
+    });
+    const searchCalls = host.calls.filter(
+      (call) => call.command === "search_items",
+    );
+    expect(searchCalls).toHaveLength(1);
+
+    // Now clear while the first is still deferred
+    act(() => result.current.setSearch(""));
+
+    expect(result.current.searchStatus).toBe("idle");
+    expect(result.current.searchItems).toHaveLength(0);
+
+    releaseLate();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(result.current.searchItems).toHaveLength(0);
+    expect(result.current.searchStatus).toBe("idle");
+  });
+
+  it("handles non-INVALID errors and retrySearch recovers", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        { code: "BRIDGE_ERROR", message: "Temporary failure", retryable: true },
+        searchPage([item("recovered", "root-a")], null, 1),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("failing query"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("error"), {
+      timeout: 600,
+    });
+
+    expect(result.current.searchError).toBe("Temporary failure");
+    expect(result.current.searchErrorCode).toBe("BRIDGE_ERROR");
+    expect(result.current.appliedSearch).toBe("failing query");
+
+    host.update({
+      searchQueue: [searchPage([item("recovered", "root-a")], null, 1)],
+    });
+    await act(() => result.current.retrySearch());
+
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+    expect(result.current.searchItems.map((entry) => entry.id)).toEqual([
+      "recovered",
+    ]);
+    expect(result.current.searchError).toBe("");
+  });
+
+  it("rolls back to previous snapshot on INVALID_REQUEST after ready result", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        searchPage([item("good", "root-a")], null, 1),
+        {
+          code: "INVALID_REQUEST",
+          message: "Invalid query syntax",
+          retryable: false,
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("valid query"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    expect(result.current.searchItems.map((entry) => entry.id)).toEqual([
+      "good",
+    ]);
+    expect(result.current.searchStatus).toBe("ready");
+
+    act(() => result.current.setSearch("invalid query"));
+    await waitFor(
+      () =>
+        expect(result.current.searchQueryError).toBe("Invalid query syntax"),
+      { timeout: 800 },
+    );
+
+    // The INVALID_REQUEST with a previous snapshot restores that state and
+    // sets queryError/queryErrorCode from the snapshot path
+    expect(result.current.searchStatus).toBe("ready");
+    expect(result.current.searchItems.map((entry) => entry.id)).toContain(
+      "good",
+    );
+    expect(result.current.searchError).toBe("");
+    expect(result.current.searchQueryError).toBe("Invalid query syntax");
+    expect(result.current.searchFeedback).toBe("");
+  });
+
+  it("loads next search page with dedupe and cursor update", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        searchPage([item("p1", "root-a")], "cursor-page-2", 5),
+        searchPage(
+          [item("p1", "root-a"), item("p2", "root-a")],
+          "cursor-page-3",
+          undefined,
+          {
+            "root-a": [folder("root-a", "")],
+          },
+        ),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("paging test"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    expect(result.current.searchNextCursor).toBe("cursor-page-2");
+    expect(result.current.searchItems.map((e) => e.id)).toEqual(["p1"]);
+
+    await act(() => result.current.loadMoreSearch());
+
+    await waitFor(
+      () => expect(result.current.searchNextCursor).toBe("cursor-page-3"),
+      {
+        timeout: 600,
+      },
+    );
+    expect(result.current.searchItems.map((e) => e.id)).toEqual(["p1", "p2"]);
+    expect(result.current.searchPageStatus).toBe("idle");
+    expect(result.current.searchTrails).toMatchObject({
+      "root-a": [{ id: "root-a", name: "root-a" }],
+    });
+  });
+
+  it("loads previous search page with locate cursorKind", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("target", "root-a")],
+      children: { "root-a": [folder("target", "root-a")] },
+      items: [],
+      searchQueue: [searchPage([item("s1", "target")], null, 3, {})],
+      locateQueue: [
+        // First locate: reveal in openSearchResultFolder (mode "browse") finds
+        // the anchor so the destination opens focused on it.
+        {
+          found: true,
+          items: [item("anchor", "target")],
+          totalItems: 10,
+          startIndex: 2,
+          revision: 1,
+          previousCursor: null,
+          nextCursor: null,
+          folderTrails: {},
+        },
+        // Second locate: returnToSearch restore (mode "search") returns the
+        // locate window around the anchor with a previous cursor.
+        {
+          found: true,
+          items: [item("anchor", "target"), item("s2", "target")],
+          totalItems: 10,
+          startIndex: 2,
+          revision: 1,
+          previousCursor: "prev-c",
+          nextCursor: "next-c",
+          folderTrails: {},
+        },
+        // Third locate: loadPreviousSearch (mode "search", previous direction).
+        {
+          found: true,
+          items: [item("prev1", "target"), item("anchor", "target")],
+          totalItems: 10,
+          startIndex: 0,
+          revision: 1,
+          previousCursor: null,
+          nextCursor: "next-c",
+          folderTrails: {},
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    // First: search with searchItems (cursorKind = "search")
+    act(() => result.current.setSearch("test query"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+    expect(result.current.searchPreviousCursor).toBe(null);
+
+    // Open result to record return point
+    act(() => result.current.openSearchResultFolder("target", "anchor", true));
+    await waitFor(() => expect(result.current.selected).toBe("target"), {
+      timeout: 600,
+    });
+
+    // Return to search: locate with itemId, gets locate cursors
+    act(() => result.current.returnToSearch());
+    await waitFor(
+      () => expect(result.current.searchPreviousCursor).toBe("prev-c"),
+      {
+        timeout: 800,
+      },
+    );
+    expect(result.current.searchNextCursor).toBe("next-c");
+
+    // Load previous page with locate cursorKind
+    await act(() => result.current.loadPreviousSearch());
+
+    await waitFor(
+      () =>
+        expect(result.current.searchItems.map((e) => e.id)).toContain("prev1"),
+      {
+        timeout: 600,
+      },
+    );
+    expect(result.current.searchPageDirection).toBe("previous");
+  });
+
+  it("handles page load error and retries failed direction", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        searchPage([item("first", "root-a")], "cursor-2", 3),
+        {
+          code: "BRIDGE_ERROR",
+          message: "Page read failed",
+          retryable: true,
+        },
+        searchPage(
+          [item("first", "root-a"), item("second", "root-a")],
+          null,
+          undefined,
+        ),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("error test"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    await act(() => result.current.loadMoreSearch());
+    await waitFor(() => expect(result.current.searchPageStatus).toBe("error"), {
+      timeout: 600,
+    });
+    expect(result.current.searchPageError).toBe("Page read failed");
+
+    host.update({
+      searchQueue: [
+        searchPage(
+          [item("first", "root-a"), item("second", "root-a")],
+          null,
+          undefined,
+        ),
+      ],
+    });
+    await act(() => result.current.retrySearchPage());
+
+    await waitFor(() => expect(result.current.searchPageStatus).toBe("idle"), {
+      timeout: 600,
+    });
+    expect(result.current.searchItems.map((e) => e.id)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(result.current.searchPageError).toBe("");
+  });
+
+  const pageAtRevision = (
+    items: ItemSummary[],
+    nextCursor: string | null,
+    revision: number,
+  ): SearchItemsPayload => ({
+    items,
+    nextCursor,
+    totalMatches: items.length,
+    folderTrails: {},
+    revision,
+  });
+
+  it("reloads page one with refreshed feedback when a page revision mismatches", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        pageAtRevision([item("first", "root-a")], "cursor-2", 1),
+        // The next page reports a newer revision: the window is stale.
+        pageAtRevision([item("second", "root-a")], null, 2),
+        // The refreshed page one at the current revision.
+        pageAtRevision([item("fresh", "root-a")], null, 2),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("stale test"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    await act(() => result.current.loadMoreSearch());
+
+    await waitFor(
+      () =>
+        expect(result.current.searchFeedback).toBe(
+          "Library changed. Results refreshed.",
+        ),
+      {
+        timeout: 600,
+      },
+    );
+    expect(result.current.searchStalePaused).toBe(true);
+    // Page one was reloaded at the current revision.
+    await waitFor(() =>
+      expect(result.current.searchItems.map((e) => e.id)).toContain("fresh"),
+    );
+  });
+
+  it("retrySearch clears stalePaused and reloads", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        pageAtRevision([item("first", "root-a")], "cursor-2", 1),
+        pageAtRevision([item("second", "root-a")], null, 2),
+        pageAtRevision([item("fresh", "root-a")], null, 2),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("stale test"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+    await act(() => result.current.loadMoreSearch());
+    await waitFor(() => expect(result.current.searchStalePaused).toBe(true), {
+      timeout: 600,
+    });
+
+    host.update({
+      searchQueue: [pageAtRevision([item("retry", "root-a")], null, 2)],
+    });
+    await act(() => result.current.retrySearch());
+
+    await waitFor(() => expect(result.current.searchStalePaused).toBe(false), {
+      timeout: 600,
+    });
+  });
+
+  it("refreshes results when a page hits a STALE_CURSOR error", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        pageAtRevision([item("first", "root-a")], "cursor-2", 1),
+        {
+          code: "STALE_CURSOR",
+          message: "Cursor is stale",
+          retryable: false,
+        },
+        pageAtRevision([item("fresh", "root-a")], null, 1),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("stale cursor"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    await act(() => result.current.loadMoreSearch());
+
+    await waitFor(
+      () =>
+        expect(result.current.searchFeedback).toBe(
+          "Library changed. Results refreshed.",
+        ),
+      {
+        timeout: 600,
+      },
+    );
+    expect(result.current.searchStalePaused).toBe(true);
+  });
+
+  it("falls back to page one with missing feedback when a restore item is gone", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("target", "root-a")],
+      children: { "root-a": [folder("target", "root-a")] },
+      items: [],
+      searchQueue: [
+        // Initial search page.
+        searchPage([item("s1", "target")], null, 3, {}),
+        // The refreshed page one after the missing restore.
+        searchPage([item("fresh", "target")], null, 1, {}),
+      ],
+      locateQueue: [
+        // First locate: reveal in openSearchResultFolder (mode "browse") finds
+        // the anchor so the destination opens focused on it.
+        {
+          found: true,
+          items: [item("anchor", "target")],
+          totalItems: 3,
+          startIndex: 1,
+          revision: 1,
+          previousCursor: null,
+          nextCursor: null,
+          folderTrails: {},
+        },
+        // Second locate: returnToSearch restore (mode "search") reports the
+        // anchor is gone, so the hook falls back to a refreshed page one.
+        {
+          found: false,
+          items: [],
+          totalItems: 0,
+          startIndex: 0,
+          revision: 1,
+          previousCursor: null,
+          nextCursor: null,
+          folderTrails: {},
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("missing test"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+
+    act(() => result.current.openSearchResultFolder("target", "anchor", true));
+    await waitFor(() => expect(result.current.selected).toBe("target"), {
+      timeout: 600,
+    });
+
+    // The restore locate (second queue entry) reports found:false, so the hook
+    // falls back to a refreshed page one with missing-item feedback.
+    act(() => result.current.returnToSearch());
+
+    await waitFor(() =>
+      expect(result.current.searchFeedback).toBe(
+        "This photo is no longer in the search results.",
+      ),
+    );
+    await waitFor(() =>
+      expect(result.current.searchItems.map((e) => e.id)).toContain("fresh"),
+    );
+  });
+
+  it("drops a late restore reply when the query is cleared mid-restore", async () => {
+    let releaseLocate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseLocate = resolve;
+    });
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("target", "root-a")],
+      children: { "root-a": [folder("target", "root-a")] },
+      items: [],
+      searchQueue: [searchPage([item("s1", "target")], null, 3, {})],
+      locateQueue: [
+        // The restore locate (mode "search") replies with a located window;
+        // it is gated so the reply can arrive after the query is cleared.
+        {
+          found: true,
+          items: [item("anchor", "target")],
+          totalItems: 3,
+          startIndex: 1,
+          revision: 1,
+          previousCursor: "prev-c",
+          nextCursor: "next-c",
+          folderTrails: {},
+        },
+      ],
+      locateDeferQueue: [gate],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("drop test"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+    // destination=false records the return point without a reveal locate, so
+    // the restore below owns the single gated locate call.
+    act(() => result.current.openSearchResultFolder("target", "anchor", false));
+    await waitFor(() => expect(result.current.selected).toBe("target"), {
+      timeout: 600,
+    });
+
+    // Start the restore; its locate reply is gated.
+    act(() => result.current.returnToSearch());
+
+    // Wait for BOTH the selection to complete AND the locate call to start.
+    // returnToSearch starts selectFolder("root-a") which must settle before
+    // we can safely clear the input, otherwise queued effects can publish
+    // appliedSearch and make the test flaky on slower CI.
+    await waitFor(
+      () => {
+        expect(result.current.selected).toBe("root-a");
+        expect(
+          host.calls.filter((call) => call.command === "locate_catalog_item"),
+        ).toHaveLength(1);
+      },
+      { timeout: 600 },
+    );
+
+    // Optionally assert the search status is loading while the gate is held.
+    expect(result.current.searchStatus).toBe("loading");
+
+    // Clearing the input mid-restore cancels it and clears the restoring flag.
+    act(() => result.current.setSearch(""));
+    expect(result.current.searchRestoring).toBe(false);
+
+    // Release the gate inside act and flush microtasks so the late reply is
+    // processed deterministically before the assertions below.
+    await act(async () => {
+      releaseLocate();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The late reply must not republish a located window or repopulate items.
+    expect(result.current.searchRestoring).toBe(false);
+    expect(result.current.searchItems).toEqual([]);
+    expect(result.current.searchPreviousCursor).toBe(null);
+    expect(result.current.searchNextCursor).toBe(null);
+    expect(result.current.searchApplied).toBeNull();
+    expect(result.current.searchStatus).toBe("idle");
+  });
+
+  it("clears feedback when the input is edited", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      searchQueue: [
+        // Page one with a next cursor.
+        pageAtRevision([item("first", "root-a")], "cursor-2", 1),
+        // The next page reports a newer revision: the window is stale and sets
+        // the refreshed feedback.
+        pageAtRevision([item("second", "root-a")], null, 2),
+        // The refreshed page one after the stale reload.
+        pageAtRevision([item("fresh", "root-a")], null, 2),
+        // A later query so editing the input re-runs the search.
+        searchPage([item("third", "root-a")], null, 1),
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("stale query"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+    await act(() => result.current.loadMoreSearch());
+    await waitFor(() =>
+      expect(result.current.searchFeedback).toBe(
+        "Library changed. Results refreshed.",
+      ),
+    );
+
+    // Editing the input clears the feedback.
+    act(() => result.current.setSearch("edited query"));
+    expect(result.current.searchFeedback).toBe("");
+  });
+
+  it("refreshes results when a locate page reports a newer revision", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("target", "root-a")],
+      children: { "root-a": [folder("target", "root-a")] },
+      items: [],
+      searchQueue: [
+        // Initial search page (cursorKind "search").
+        searchPage([item("s1", "target")], null, 3, {}),
+      ],
+      locateQueue: [
+        // Reveal locate in openSearchResultFolder (mode "browse").
+        {
+          found: true,
+          items: [item("anchor", "target")],
+          totalItems: 3,
+          startIndex: 1,
+          revision: 1,
+          previousCursor: null,
+          nextCursor: null,
+          folderTrails: {},
+        },
+        // Restore locate (mode "search") establishes a locate window.
+        {
+          found: true,
+          items: [item("anchor", "target")],
+          totalItems: 3,
+          startIndex: 1,
+          revision: 1,
+          previousCursor: null,
+          nextCursor: "next-c",
+          folderTrails: {},
+        },
+        // loadMoreSearch locate page reports a newer revision: the anchored
+        // window is stale and is recovered by re-locating the anchor.
+        {
+          found: true,
+          items: [item("later", "target")],
+          totalItems: 3,
+          startIndex: 2,
+          revision: 2,
+          previousCursor: null,
+          nextCursor: null,
+          folderTrails: {},
+        },
+        // The anchor re-locate succeeds at the current revision, republishing
+        // the window around the anchor.
+        {
+          found: true,
+          items: [item("anchor", "target"), item("later", "target")],
+          totalItems: 3,
+          startIndex: 1,
+          revision: 2,
+          previousCursor: null,
+          nextCursor: "next-c2",
+          folderTrails: {},
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    act(() => result.current.setSearch("locate stale"));
+    await waitFor(() => expect(result.current.searchStatus).toBe("ready"), {
+      timeout: 600,
+    });
+    act(() => result.current.openSearchResultFolder("target", "anchor", true));
+    await waitFor(() => expect(result.current.selected).toBe("target"), {
+      timeout: 600,
+    });
+    act(() => result.current.returnToSearch());
+    await waitFor(
+      () => expect(result.current.searchNextCursor).toBe("next-c"),
+      {
+        timeout: 600,
+      },
+    );
+
+    // The next locate page reports a newer revision, so the anchored window is
+    // stale; the hook re-locates the anchor and republishes at the new revision.
+    await act(() => result.current.loadMoreSearch());
+
+    await waitFor(() => expect(result.current.searchRevision).toBe(2), {
+      timeout: 600,
+    });
+    expect(result.current.searchNextCursor).toBe("next-c2");
+    expect(result.current.searchStalePaused).toBe(false);
+  });
+});
+
+describe("bootstrap status and error paths", () => {
+  const okStatus = (): CatalogStatusPayload => ({
+    status: "ok",
+    store: { state: "ready", schemaVersion: 1 },
+    capabilities: { fileActions: false, multipleRoots: true },
+    roots: [root("a")],
+  });
+
+  it("enters recoveryRequired when the store is corrupt", async () => {
+    const host = harness({
+      status: {
+        status: "recoveryRequired",
+        store: { state: "corrupt", schemaVersion: 1, detail: "Store damaged" },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [],
+      },
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("recoveryRequired"));
+    expect(result.current.error).toBe("Store damaged");
+  });
+
+  it("falls back to the default corrupt message without a detail", async () => {
+    const host = harness({
+      status: {
+        status: "recoveryRequired",
+        store: { state: "corrupt", schemaVersion: 1 },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [],
+      },
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("recoveryRequired"));
+    expect(result.current.error).toBe(
+      "The library store is damaged. Keep a copy and start a new library.",
+    );
+  });
+
+  it("enters unavailable when the store cannot be opened", async () => {
+    const host = harness({
+      status: {
+        status: "unavailable",
+        store: {
+          state: "unavailable",
+          schemaVersion: 1,
+          detail: "Open failed",
+        },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [],
+      },
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("unavailable"));
+    expect(result.current.error).toBe("Open failed");
+  });
+
+  it("falls back to the default unavailable message without a detail", async () => {
+    const host = harness({
+      status: {
+        status: "unavailable",
+        store: { state: "unavailable", schemaVersion: 1 },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [],
+      },
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("unavailable"));
+    expect(result.current.error).toBe(
+      "The library store cannot be opened. Try again.",
+    );
+  });
+
+  it("enters error when the status read rejects during bootstrap", async () => {
+    const host = harness({
+      status: okStatus(),
+      statusErrorQueue: [
+        {
+          code: "CATALOG_IO_ERROR",
+          message: "Status read failed",
+          retryable: true,
+        },
+      ],
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("error"));
+    expect(result.current.error).toBe("Status read failed");
+  });
+
+  it("enters error when the root folder page rejects during loadRoot", async () => {
+    const host = harness({
+      status: okStatus(),
+      rootFoldersError: {
+        "source-a": {
+          code: "CATALOG_IO_ERROR",
+          message: "Root page failed",
+          retryable: true,
+        },
+      },
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("error"));
+    expect(result.current.error).toBe("Root page failed");
+  });
+});
+
+describe("navigation and recovery actions", () => {
+  const okStatus = (): CatalogStatusPayload => ({
+    status: "ok",
+    store: { state: "ready", schemaVersion: 1 },
+    capabilities: { fileActions: false, multipleRoots: true },
+    roots: [root("a"), root("b")],
+  });
+
+  it("switchRoot clears the navigation owner when status rejects", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("sub-b", "root-b")],
+      items: [item("b1", "root-b")],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    // The next catalog_status (for the switch) rejects; switchRoot re-throws
+    // but must have cleared the navigation owner it claimed.
+    host.update({
+      statusErrorQueue: [
+        {
+          code: "CATALOG_IO_ERROR",
+          message: "Switch status failed",
+          retryable: true,
+        },
+      ],
+    });
+    await act(async () => {
+      await expect(result.current.switchRoot("source-b")).rejects.toMatchObject(
+        {
+          code: "CATALOG_IO_ERROR",
+          message: "Switch status failed",
+        },
+      );
+    });
+    expect(result.current.root?.sourceId).toBe("source-a");
+
+    // The rejection cleared the navigation owner, so a subsequent switch to the
+    // same source succeeds and selects it.
+    await act(() => result.current.switchRoot("source-b"));
+    await waitFor(() => expect(result.current.root?.sourceId).toBe("source-b"));
+  });
+
+  it("switchRoot sets an error when the source is missing from roots", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    // A status whose roots omit source-b makes the switch target vanish.
+    host.update({
+      status: {
+        status: "ok",
+        store: { state: "ready", schemaVersion: 1 },
+        capabilities: { fileActions: false, multipleRoots: true },
+        roots: [root("a")],
+      },
+    });
+    await act(() => result.current.switchRoot("source-b"));
+    expect(result.current.error).toBe("This library entry no longer exists.");
+  });
+
+  it("openOverlap switches to the conflicting root and clears the overlap", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("sub-b", "root-b")],
+      items: [item("b1", "root-b")],
+      addError: {
+        code: "SOURCE_OVERLAPS",
+        message: "Library overlaps",
+        retryable: false,
+        conflict: {
+          sourceId: "source-b",
+          displayName: "Library b",
+          relation: "contains",
+        },
+      },
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.addFolder());
+    expect(result.current.overlap).toMatchObject({ sourceId: "source-b" });
+
+    await act(() => result.current.openOverlap());
+    expect(result.current.overlap).toBeNull();
+    expect(result.current.root?.sourceId).toBe("source-b");
+  });
+
+  it("rebuild success calls rebuildCatalog and re-bootstraps, resetting busy", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.rebuild());
+    expect(result.current.busy).toBe(false);
+    expect(result.current.error).toBe("");
+    // rebuild_catalog was invoked; bootstrap re-ran and kept us ready.
+    expect(host.calls.some((call) => call.command === "rebuild_catalog")).toBe(
+      true,
+    );
+  });
+
+  it("rebuild rejection sets the error and resets busy", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+      rebuildError: {
+        code: "CATALOG_IO_ERROR",
+        message: "Rebuild failed",
+        retryable: true,
+      },
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.rebuild());
+    expect(result.current.busy).toBe(false);
+    expect(result.current.error).toBe("Rebuild failed");
+  });
+
+  it("retryRecovery without a banner is a no-op", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    const statusCallsBefore = host.calls.filter(
+      (call) => call.command === "catalog_status",
+    ).length;
+    // No recovery banner: retryRecovery is a no-op and must not throw or read.
+    await act(() => result.current.retryRecovery());
+    expect(result.current.phase).toBe("ready");
+    expect(
+      host.calls.filter((call) => call.command === "catalog_status").length,
+    ).toBe(statusCallsBefore);
+  });
+
+  it("retryRecovery with a folder more recovery loads more children", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [folder("folder-x", "root-a")],
+      items: [],
+      pages: {
+        "folder-x": [[folder("c1", "folder-x")], [folder("c2", "folder-x")]],
+      },
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    // Expand folder-x so a child page exists with a next cursor.
+    await act(() => result.current.expandFolder("folder-x"));
+    expect(result.current.folderCursors?.["folder-x"]).toBeDefined();
+
+    // Set an error for folder-x's child page and call loadMoreFolders to
+    // publish a "more" recovery.
+    host.update({
+      foldersError: {
+        "folder-x": {
+          code: "CATALOG_IO_ERROR",
+          message: "Child page failed",
+          retryable: true,
+        },
+      },
+    });
+    await act(() => result.current.loadMoreFolders("folder-x"));
+    expect(result.current.recovery).toMatchObject({
+      kind: "folder",
+      folderId: "folder-x",
+      more: true,
+      read: "children",
+    });
+
+    // Clear the error and retry the recovery.
+    host.update({ foldersError: {} });
+    await act(() => result.current.retryRecovery());
+    await waitFor(() => expect(result.current.recovery).toBeNull());
+    // The page-2 child is now loaded.
+    const children = result.current.library.folders.filter(
+      (f) => f.parentId === "folder-x",
+    );
+    expect(children.map((f) => f.id)).toContain("c2");
+    // list_folders was called with the cursor from page 1.
+    const cursorCall = host.calls.find(
+      (call) =>
+        call.command === "list_folders" &&
+        call.args?.parentId === "folder-x" &&
+        call.args?.cursor,
+    );
+    expect(cursorCall).toBeDefined();
+  });
+});
+
+describe("import registration error branches", () => {
+  const okStatus = (): CatalogStatusPayload => ({
+    status: "ok",
+    store: { state: "ready", schemaVersion: 1 },
+    capabilities: { fileActions: false, multipleRoots: true },
+    roots: [root("a")],
+  });
+
+  it("notifies when the picker is busy during addFolder", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("item-a", "root-a")],
+      addQueue: [
+        {
+          code: "PICKER_BUSY",
+          message: "The folder picker is already open.",
+          retryable: false,
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.addFolder());
+    expect(result.current.notice).toBe("The folder picker is already open.");
+    expect(result.current.error).toBe("");
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("errors when the registered library is missing from the fresh roots", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("item-a", "root-a")],
+      // Registration succeeds, but the follow-up status (same okStatus roots)
+      // does not include the new source, so afterRegistration reports it gone.
+      addQueue: [
+        {
+          status: "registered",
+          created: true,
+          rootIdentity: "same",
+          source: {
+            id: "source-new",
+            displayName: "Library new",
+            rootFolderId: "root-new",
+            availability: "available",
+            scanState: "idle",
+            revision: 1,
+          },
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.addFolder());
+    expect(result.current.error).toBe("This library entry no longer exists.");
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("re-prompts replacement when confirmReplacement needs confirmation again", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("item-a", "root-a")],
+      addQueue: [
+        {
+          code: "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION",
+          message: "A different folder is at this location.",
+          retryable: false,
+          replacementToken: "token-1",
+        },
+        // confirmReplacement needs confirmation again with a fresh token.
+        {
+          code: "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION",
+          message: "Confirm the replacement again.",
+          retryable: false,
+          replacementToken: "token-2",
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.addFolder());
+    expect(result.current.replacement?.token).toBe("token-1");
+
+    await act(() => result.current.confirmReplacement());
+    // The second REQUIRES_CONFIRMATION re-sets the replacement with token-2.
+    expect(result.current.replacement?.token).toBe("token-2");
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("sets an error when confirmReplacement fails generically", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("item-a", "root-a")],
+      addQueue: [
+        {
+          code: "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION",
+          message: "A different folder is at this location.",
+          retryable: false,
+          replacementToken: "token-1",
+        },
+        {
+          code: "CATALOG_IO_ERROR",
+          message: "Replacement failed",
+          retryable: true,
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.addFolder());
+    expect(result.current.replacement?.token).toBe("token-1");
+
+    await act(() => result.current.confirmReplacement());
+    expect(result.current.replacement).toBeNull();
+    expect(result.current.error).toBe("Replacement failed");
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("dismisses a cached replacement without calling the bridge", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("item-a", "root-a")],
+      addQueue: [
+        {
+          code: "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION",
+          message: "A different folder is at this location.",
+          retryable: false,
+          replacementToken: "token-1",
+        },
+      ],
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.addFolder());
+    expect(result.current.replacement?.token).toBe("token-1");
+
+    act(() => result.current.dismissReplacement());
+    expect(result.current.replacement).toBeNull();
+  });
+
+  it("publishes a startup recovery when startScan rejects", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("item-a", "root-a")],
+      scanError: {
+        code: "CATALOG_IO_ERROR",
+        message: "Scan could not start",
+        retryable: true,
+      },
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.retryImport());
+    expect(result.current.recovery).toMatchObject({
+      kind: "startup",
+      sourceId: "source-a",
+      message: "Scan could not start",
+    });
+  });
+
+  it("retryRecovery on a startup recovery re-runs bootstrap", async () => {
+    const host = harness({
+      status: okStatus(),
+      folders: [],
+      items: [item("item-a", "root-a")],
+      scanError: {
+        code: "CATALOG_IO_ERROR",
+        message: "Scan could not start",
+        retryable: true,
+      },
+    });
+    const { result } = renderHook(() => useCatalogSession(true, host.bridge));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.retryImport());
+    expect(result.current.recovery?.kind).toBe("startup");
+
+    const statusCallsBefore = host.calls.filter(
+      (call) => call.command === "catalog_status",
+    ).length;
+    // A startup recovery retries by re-running bootstrap, which re-reads the
+    // catalog status.
+    await act(() => result.current.retryRecovery());
+    expect(
+      host.calls.filter((call) => call.command === "catalog_status").length,
+    ).toBeGreaterThan(statusCallsBefore);
+    expect(result.current.phase).toBe("ready");
   });
 });
