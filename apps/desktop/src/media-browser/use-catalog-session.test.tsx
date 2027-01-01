@@ -4489,9 +4489,23 @@ describe("search session", () => {
 
     // Start the restore; its locate reply is gated.
     act(() => result.current.returnToSearch());
-    await waitFor(() => expect(result.current.searchRestoring).toBe(true), {
-      timeout: 600,
-    });
+
+    // Wait for BOTH the selection to complete AND the locate call to start.
+    // returnToSearch starts selectFolder("root-a") which must settle before
+    // we can safely clear the input, otherwise queued effects can publish
+    // appliedSearch and make the test flaky on slower CI.
+    await waitFor(
+      () => {
+        expect(result.current.selected).toBe("root-a");
+        expect(
+          host.calls.filter((call) => call.command === "locate_catalog_item"),
+        ).toHaveLength(1);
+      },
+      { timeout: 600 },
+    );
+
+    // Optionally assert the search status is loading while the gate is held.
+    expect(result.current.searchStatus).toBe("loading");
 
     // Clearing the input mid-restore cancels it and clears the restoring flag.
     act(() => result.current.setSearch(""));
