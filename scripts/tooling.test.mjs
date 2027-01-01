@@ -18,6 +18,13 @@ import {
   parseChangedLines,
 } from "./coverage-policy.mjs";
 import { cfgTestRanges, parseLcov } from "./coverage-rust.mjs";
+import {
+  snapshot,
+  runLogged,
+  selection,
+  hasPerformanceMeasurement,
+} from "./validate.mjs";
+import { toolFailureMessage } from "./lint-rust.mjs";
 
 const scriptPath = fileURLToPath(
   new URL("./coverage-policy.mjs", import.meta.url),
@@ -2014,4 +2021,53 @@ mod tests {
   assert.equal(ranges.length, 1);
   assert.equal(ranges[0][0], 7); // starts at #[cfg(test)]
   assert.ok(ranges[0][1] >= 13); // ends at or after closing brace
+});
+
+test("tool failure handling for missing rustup and missing components", () => {
+  const enoent = {
+    error: { code: "ENOENT", message: "spawn rustup ENOENT" },
+    status: null,
+  };
+  const msg = toolFailureMessage(enoent);
+  assert.ok(msg);
+  assert.match(msg, /rustup/);
+  assert.match(
+    msg,
+    /rustup toolchain install 1\.97\.1 --profile minimal --component clippy/,
+  );
+
+  const missingToolchain = {
+    error: null,
+    status: 1,
+    stderr: "error: toolchain '1.97.1' is not installed",
+    stdout: "",
+  };
+  const msg2 = toolFailureMessage(missingToolchain);
+  assert.ok(msg2);
+  assert.match(
+    msg2,
+    /rustup toolchain install 1\.97\.1 --profile minimal --component clippy/,
+  );
+
+  const missingComponent = {
+    error: null,
+    status: 1,
+    stderr: "error: component 'clippy' is not installed",
+    stdout: "",
+  };
+  const msg3 = toolFailureMessage(missingComponent);
+  assert.ok(msg3);
+  assert.match(
+    msg3,
+    /rustup toolchain install 1\.97\.1 --profile minimal --component clippy/,
+  );
+
+  const success = {
+    error: null,
+    status: 0,
+    stderr: "",
+    stdout:
+      '{"reason":"compiler-message","message":{"level":"note","rendered":"ok"}}',
+  };
+  assert.equal(toolFailureMessage(success), null);
 });
