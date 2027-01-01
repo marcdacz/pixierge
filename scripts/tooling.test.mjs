@@ -10,6 +10,7 @@ import {
   selection,
   hasPerformanceMeasurement,
 } from "./validate.mjs";
+import { toolFailureMessage } from "./lint-rust.mjs";
 
 test("fingerprint detects dirty files, untracked files and deletion, but ignores generated evidence", () => {
   const dir = mkdtempSync(join(tmpdir(), "pixierge-evidence-"));
@@ -177,4 +178,53 @@ test("browser and demo suites stay isolated and direct demo execution requires c
   });
   assert.notEqual(blocked.status, 0);
   assert.match(blocked.stderr, /Recording requires an explicit owner request/);
+});
+
+test("tool failure handling for missing rustup and missing components", () => {
+  const enoent = {
+    error: { code: "ENOENT", message: "spawn rustup ENOENT" },
+    status: null,
+  };
+  const msg = toolFailureMessage(enoent);
+  assert.ok(msg);
+  assert.match(msg, /rustup/);
+  assert.match(
+    msg,
+    /rustup toolchain install 1\.97\.1 --profile minimal --component clippy/,
+  );
+
+  const missingToolchain = {
+    error: null,
+    status: 1,
+    stderr: "error: toolchain '1.97.1' is not installed",
+    stdout: "",
+  };
+  const msg2 = toolFailureMessage(missingToolchain);
+  assert.ok(msg2);
+  assert.match(
+    msg2,
+    /rustup toolchain install 1\.97\.1 --profile minimal --component clippy/,
+  );
+
+  const missingComponent = {
+    error: null,
+    status: 1,
+    stderr: "error: component 'clippy' is not installed",
+    stdout: "",
+  };
+  const msg3 = toolFailureMessage(missingComponent);
+  assert.ok(msg3);
+  assert.match(
+    msg3,
+    /rustup toolchain install 1\.97\.1 --profile minimal --component clippy/,
+  );
+
+  const success = {
+    error: null,
+    status: 0,
+    stderr: "",
+    stdout:
+      '{"reason":"compiler-message","message":{"level":"note","rendered":"ok"}}',
+  };
+  assert.equal(toolFailureMessage(success), null);
 });
