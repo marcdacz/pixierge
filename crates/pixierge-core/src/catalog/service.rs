@@ -1632,4 +1632,427 @@ mod tests {
         assert_eq!(status.status, "unavailable");
         assert_eq!(status.store.detail.as_deref(), Some("no app data"));
     }
+
+    #[test]
+    fn display_names_are_trimmed_and_bounded() {
+        assert_eq!(parse_display_name(None).unwrap(), None);
+        assert_eq!(parse_display_name(Some(&Value::Null)).unwrap(), None);
+        assert_eq!(
+            parse_display_name(Some(&Value::from("  Root  "))).unwrap(),
+            Some("Root".to_owned())
+        );
+        // Exactly 255 scalars is the bound, one more is refused.
+        let exactly = "x".repeat(255);
+        assert_eq!(
+            parse_display_name(Some(&Value::from(exactly.clone()))).unwrap(),
+            Some(exactly)
+        );
+        assert_eq!(
+            parse_display_name(Some(&Value::from("x".repeat(256)))),
+            Err(CatalogError::InvalidRequest)
+        );
+        // Whitespace-only trims to zero scalars; control characters anywhere
+        // in the trimmed value are refused.
+        assert_eq!(
+            parse_display_name(Some(&Value::from("   "))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_display_name(Some(&Value::from("bad\u{7}name"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_display_name(Some(&Value::from(7))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn replacement_tokens_must_be_canonical_hyphenated_uuids() {
+        assert_eq!(parse_replacement_token(None).unwrap(), None);
+        assert_eq!(parse_replacement_token(Some(&Value::Null)).unwrap(), None);
+        let canonical = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60";
+        assert_eq!(
+            parse_replacement_token(Some(&Value::from(canonical))).unwrap(),
+            Some(canonical.to_owned())
+        );
+        // The check compares the hyphenated form against the lowercased
+        // input, so any case of the hyphenated spelling normalises to the
+        // same canonical token.
+        assert_eq!(
+            parse_replacement_token(Some(&Value::from("0193B1A0-7C2E-7A11-9D3F-6A1C2B4D5E60")))
+                .unwrap(),
+            Some(canonical.to_owned())
+        );
+        // Unhyphenated, short, empty and malformed tokens are refused.
+        for raw in ["0193b1a07c2e7a119d3f6a1c2b4d5e60", "not-a-uuid", ""] {
+            assert_eq!(
+                parse_replacement_token(Some(&Value::from(raw))),
+                Err(CatalogError::InvalidRequest),
+                "{raw:?} must be refused"
+            );
+        }
+        assert_eq!(
+            parse_replacement_token(Some(&Value::from(1))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn ids_are_canonical_hyphenated_uuids() {
+        let canonical = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60";
+        assert_eq!(parse_id(Some(&Value::from(canonical))).unwrap(), canonical);
+        // Case normalises to the canonical lowercase form.
+        assert_eq!(
+            parse_id(Some(&Value::from("0193B1A0-7C2E-7A11-9D3F-6A1C2B4D5E60"))).unwrap(),
+            canonical
+        );
+        assert_eq!(
+            parse_id(Some(&Value::from("nope"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(parse_id(None), Err(CatalogError::InvalidRequest));
+        assert_eq!(
+            parse_id(Some(&Value::from(3))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn cursors_are_bounded_ascii_strings() {
+        // The v1 list cursor bound is 512 bytes.
+        assert_eq!(parse_cursor(None).unwrap(), None);
+        assert_eq!(parse_cursor(Some(&Value::Null)).unwrap(), None);
+        assert_eq!(
+            parse_cursor(Some(&Value::from("abc"))).unwrap(),
+            Some("abc".to_owned())
+        );
+        assert_eq!(
+            parse_cursor(Some(&Value::from(""))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_cursor(Some(&Value::from("x".repeat(MAX_CURSOR_LEN)))),
+            Ok(Some("x".repeat(MAX_CURSOR_LEN)))
+        );
+        assert_eq!(
+            parse_cursor(Some(&Value::from("x".repeat(MAX_CURSOR_LEN + 1)))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_cursor(Some(&Value::from("h\u{e9}llo"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_cursor(Some(&Value::from(1))),
+            Err(CatalogError::InvalidRequest)
+        );
+
+        // Locate and search cursors share the same rules with a larger bound.
+        assert_eq!(
+            parse_locate_cursor(Some(&Value::from("x".repeat(MAX_LOCATE_CURSOR_LEN)))),
+            Ok(Some("x".repeat(MAX_LOCATE_CURSOR_LEN)))
+        );
+        assert_eq!(
+            parse_locate_cursor(Some(&Value::from("x".repeat(MAX_LOCATE_CURSOR_LEN + 1)))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_locate_cursor(Some(&Value::from(""))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_locate_cursor(Some(&Value::from(1))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_search_cursor(Some(&Value::from("x".repeat(MAX_SEARCH_CURSOR_LEN)))),
+            Ok(Some("x".repeat(MAX_SEARCH_CURSOR_LEN)))
+        );
+        assert_eq!(
+            parse_search_cursor(Some(&Value::from("x".repeat(MAX_SEARCH_CURSOR_LEN + 1)))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_search_cursor(Some(&Value::from(""))),
+            Err(CatalogError::InvalidRequest)
+        );
+        // The bound is ASCII-only, so NUL (an ASCII byte) is allowed through
+        // while any non-ASCII byte is refused.
+        assert_eq!(
+            parse_search_cursor(Some(&Value::from("x\0"))).unwrap(),
+            Some("x\0".to_owned())
+        );
+        assert_eq!(
+            parse_search_cursor(Some(&Value::from("x\u{e9}"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_search_cursor(Some(&Value::from(true))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn search_text_is_control_free_trimmed_and_folded() {
+        assert_eq!(parse_search_text(None).unwrap(), None);
+        assert_eq!(parse_search_text(Some(&Value::Null)).unwrap(), None);
+        // A blank field means no filter, even beside a folder pattern.
+        assert_eq!(parse_search_text(Some(&Value::from("   "))).unwrap(), None);
+        // Trimming happens before the bound check, and the result is folded.
+        assert_eq!(
+            parse_search_text(Some(&Value::from("  Alpine  "))).unwrap(),
+            Some(fold::fold("Alpine"))
+        );
+        // Controls are refused on the raw value: trimming must not turn a
+        // control-edged filter into a valid one.
+        assert_eq!(
+            parse_search_text(Some(&Value::from("al\u{0}pine"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_search_text(Some(&Value::from("\t"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        // Exactly 128 scalars after trimming is the bound.
+        let exactly = "a".repeat(128);
+        assert!(parse_search_text(Some(&Value::from(exactly.clone()))).is_ok());
+        assert_eq!(
+            parse_search_text(Some(&Value::from(format!("  {exactly}  ")))),
+            Ok(Some(fold::fold(&exactly)))
+        );
+        assert_eq!(
+            parse_search_text(Some(&Value::from("a".repeat(129)))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_search_text(Some(&Value::from(2))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn folder_patterns_delegate_to_the_pattern_validator() {
+        assert_eq!(parse_folder_pattern(None).unwrap(), None);
+        assert_eq!(parse_folder_pattern(Some(&Value::Null)).unwrap(), None);
+        assert_eq!(
+            parse_folder_pattern(Some(&Value::from("Alp*"))).unwrap(),
+            Some(fold::fold("alp*"))
+        );
+        // Leading slash, trailing slash and empty segments are refused.
+        assert_eq!(
+            parse_folder_pattern(Some(&Value::from("/Alpine"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_folder_pattern(Some(&Value::from("Alpine/"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_folder_pattern(Some(&Value::from(""))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_folder_pattern(Some(&Value::from(1))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn locate_modes_are_exactly_browse_or_search() {
+        assert_eq!(
+            parse_locate_mode(Some(&Value::from("browse"))).unwrap(),
+            LocateMode::Browse
+        );
+        assert_eq!(
+            parse_locate_mode(Some(&Value::from("search"))).unwrap(),
+            LocateMode::Search
+        );
+        for bad in [
+            None,
+            Some(&Value::Null),
+            Some(&Value::from("BROWSE")),
+            Some(&Value::from("")),
+        ] {
+            assert_eq!(
+                parse_locate_mode(bad),
+                Err(CatalogError::InvalidRequest),
+                "{bad:?} must be refused"
+            );
+        }
+        assert_eq!(
+            parse_locate_mode(Some(&Value::from(1))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn batch_sizes_default_and_bound() {
+        assert_eq!(
+            parse_batch_size(None).unwrap(),
+            scan::DEFAULT_BATCH_SIZE as u32
+        );
+        assert_eq!(
+            parse_batch_size(Some(&Value::Null)).unwrap(),
+            scan::DEFAULT_BATCH_SIZE as u32
+        );
+        assert_eq!(parse_batch_size(Some(&Value::from(1))).unwrap(), 1);
+        assert_eq!(
+            parse_batch_size(Some(&Value::from(scan::MAX_BATCH_SIZE))).unwrap(),
+            scan::MAX_BATCH_SIZE as u32
+        );
+        assert_eq!(
+            parse_batch_size(Some(&Value::from(0))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_batch_size(Some(&Value::from(scan::MAX_BATCH_SIZE + 1))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_batch_size(Some(&Value::from(-1))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_batch_size(Some(&Value::from("10"))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn root_paths_reject_empty_nul_overlong_and_non_string_values() {
+        assert_eq!(parse_root_path(None), Err(CatalogError::InvalidRequest));
+        assert_eq!(
+            parse_root_path(Some(&Value::Null)),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_root_path(Some(&Value::from(""))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_root_path(Some(&Value::from("/with\u{0}nul"))),
+            Err(CatalogError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_root_path(Some(&Value::from(format!("/{}", "x".repeat(1024))))),
+            Err(CatalogError::InvalidRequest)
+        );
+        // Exactly 1024 bytes is allowed.
+        assert!(parse_root_path(Some(&Value::from(format!("/{}", "x".repeat(1023))))).is_ok());
+        assert_eq!(
+            parse_root_path(Some(&Value::from(1))),
+            Err(CatalogError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn stored_relative_paths_split_into_components_or_report_catalog_defects() {
+        assert_eq!(
+            components_from_relative_path("").unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            components_from_relative_path("a/b/c").unwrap(),
+            vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]
+        );
+        // An unusable stored path is a catalog defect, never INVALID_REQUEST.
+        for broken in ["a//b", "./a", "a/.", "..", "a/..", "/a"] {
+            assert_eq!(
+                components_from_relative_path(broken),
+                Err(CatalogError::StoreCorrupt {
+                    detail: "a folder row has an unusable relative path".to_owned()
+                }),
+                "{broken:?} must be a catalog defect"
+            );
+        }
+    }
+
+    #[test]
+    fn scan_open_failures_map_to_permission_or_availability_codes() {
+        assert_eq!(
+            scan_open_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            CatalogError::AccessDenied
+        );
+        assert_eq!(
+            scan_open_error(std::io::Error::from(std::io::ErrorKind::NotFound)),
+            CatalogError::SourceUnavailable
+        );
+        for os_error in [libc::ELOOP, libc::EXDEV, libc::ENOTDIR] {
+            assert_eq!(
+                scan_open_error(std::io::Error::from_raw_os_error(os_error)),
+                CatalogError::SourceUnavailable,
+                "raw os error {os_error}"
+            );
+        }
+        // Anything else about the open is a permission problem.
+        assert_eq!(
+            scan_open_error(std::io::Error::from(std::io::ErrorKind::Other)),
+            CatalogError::AccessDenied
+        );
+    }
+
+    #[test]
+    fn preview_read_failures_map_to_the_approved_preview_codes() {
+        assert_eq!(
+            preview_fs_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            CatalogError::AccessDenied
+        );
+        assert_eq!(
+            preview_fs_error(std::io::Error::from(std::io::ErrorKind::FileTooLarge)),
+            CatalogError::PreviewTooLarge
+        );
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::InvalidData,
+        ] {
+            assert_eq!(
+                preview_fs_error(std::io::Error::from(kind)),
+                CatalogError::SourceUnavailable,
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mid_run_io_failures_are_source_availability_or_scan_errors() {
+        for os_error in [libc::ELOOP, libc::EXDEV, libc::ENOTDIR] {
+            assert_eq!(
+                io_error_code(&std::io::Error::from_raw_os_error(os_error)),
+                "SOURCE_UNAVAILABLE",
+                "raw os error {os_error}"
+            );
+        }
+        assert_eq!(
+            io_error_code(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            "SOURCE_UNAVAILABLE"
+        );
+        assert_eq!(
+            io_error_code(&std::io::Error::from(std::io::ErrorKind::NotFound)),
+            "SOURCE_UNAVAILABLE"
+        );
+        assert_eq!(
+            io_error_code(&std::io::Error::from(std::io::ErrorKind::Other)),
+            "SCAN_IO_ERROR"
+        );
+    }
+
+    #[test]
+    fn sqlite_failures_pass_through_the_shared_store_mapping() {
+        let corrupt = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(26), // SQLITE_NOTADB
+            Some("file is not a database".to_owned()),
+        );
+        assert_eq!(
+            sql_error(corrupt),
+            CatalogError::StoreCorrupt {
+                detail: "file is not a database".to_owned()
+            }
+        );
+        let no_rows = rusqlite::Error::QueryReturnedNoRows;
+        let expected = CatalogError::StoreUnavailable {
+            detail: no_rows.to_string(),
+        };
+        assert_eq!(sql_error(no_rows), expected);
+    }
 }

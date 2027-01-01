@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  decodePreview,
   PreviewCache,
   isPreviewable,
   previewMimeType,
@@ -48,6 +49,15 @@ describe("preview policy", () => {
     expect(previewMimeType("HEIC")).toBe("image/heic");
     expect(previewMimeType("tiff")).toBe("image/tiff");
     expect(previewMimeType("unknown")).toBe("application/octet-stream");
+    // Additional MIME type coverage
+    expect(previewMimeType("gif")).toBe("image/gif");
+    expect(previewMimeType("webp")).toBe("image/webp");
+    expect(previewMimeType("avif")).toBe("image/avif");
+    expect(previewMimeType("heif")).toBe("image/heif");
+    expect(previewMimeType("tif")).toBe("image/tiff");
+    expect(previewMimeType("bmp")).toBe("image/bmp");
+    expect(previewMimeType("png")).toBe("image/png");
+    expect(previewMimeType("jpg")).toBe("image/jpeg");
   });
 });
 
@@ -164,5 +174,243 @@ describe("preview cache", () => {
     await expect(fallback.promise).resolves.toBe("blob:fallback");
     fallback.release();
     expect(revoke).toHaveBeenCalledWith("blob:fallback");
+  });
+
+  it("rejects a queued preview when the entry is removed before starting", async () => {
+    const pending = new Map<string, ReturnType<typeof deferred<ArrayBuffer>>>();
+    const read = vi.fn((id: string) => {
+      const entry = deferred<ArrayBuffer>();
+      pending.set(id, entry);
+      return entry.promise;
+    });
+    const cache = new PreviewCache(read, async () => ({
+      url: "blob:cancelled",
+      original: false,
+    }));
+    const first = cache.acquire({ id: "a", extension: "jpg" });
+    const second = cache.acquire({ id: "b", extension: "jpg" });
+    const third = cache.acquire({ id: "c", extension: "jpg" });
+
+    // Only first and second should be running
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+
+    // Cancel the third while it's queued
+    third.release();
+    await expect(third.promise).rejects.toMatchObject({
+      code: "PREVIEW_CANCELLED",
+      retryable: true,
+    });
+
+    // Complete first to let second start
+    pending.get("a")!.resolve(bytes());
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+
+    // Clean up
+    pending.get("b")!.resolve(bytes());
+    await Promise.all([first.promise, second.promise]);
+    first.release();
+    second.release();
+  });
+
+  it("revokes the decoded URL and rejects when entry removed during decode", async () => {
+    const revoke = vi.fn();
+    let decodeCall = 0;
+    const decodeStarted = deferred<void>();
+    const decode = vi.fn(async () => {
+      decodeCall++;
+      if (decodeCall === 1) {
+        decodeStarted.resolve();
+      }
+      return { url: `blob:${decodeCall}`, original: false };
+    });
+    const cache = new PreviewCache(async () => bytes(), decode, revoke, 2, 2);
+
+    const first = cache.acquire({ id: "a", extension: "jpg" });
+    const second = cache.acquire({ id: "b", extension: "jpg" });
+
+    await decodeStarted.promise;
+
+    // Remove first entry while decode is in flight
+    first.release();
+
+    await expect(first.promise).rejects.toMatchObject({
+      code: "PREVIEW_CANCELLED",
+    });
+
+    // URL should be revoked when decode completes for removed entry
+    await vi.waitFor(() =>
+      expect(revoke).toHaveBeenCalledWith(expect.stringMatching(/blob:/)),
+    );
+
+    second.release();
+  });
+
+  it("disposes all entries and clears the queue", async () => {
+    const cache = new PreviewCache(
+      () => new Promise<never>(() => {}),
+      async () => ({ url: "blob:disposed", original: false }),
+      () => {},
+      2,
+      1,
+    );
+
+    const a = cache.acquire({ id: "a", extension: "jpg" });
+    const b = cache.acquire({ id: "b", extension: "jpg" });
+
+    cache.dispose();
+
+    await expect(b.promise).rejects.toMatchObject({
+      code: "PREVIEW_CANCELLED",
+    });
+
+    const stale = cache.acquire({ id: "stale", extension: "jpg" });
+    expect(stale.promise).not.toBe(b.promise);
+  });
+
+  it("trims oldest rendered URLs when at capacity", async () => {
+    const revoke = vi.fn();
+    let counter = 0;
+    const cache = new PreviewCache(
+      async () => bytes(),
+      async () => ({ url: `blob:${++counter}`, original: false }),
+      revoke,
+      2, // capacity of 2
+      1, // concurrency of 1
+    );
+
+    const a = cache.acquire({ id: "a", extension: "jpg" });
+    await a.promise;
+    a.release();
+
+    const b = cache.acquire({ id: "b", extension: "jpg" });
+    await b.promise;
+    b.release();
+
+    // Now add c, should trim a (oldest with no users)
+    const c = cache.acquire({ id: "c", extension: "jpg" });
+    await c.promise;
+
+    expect(revoke).toHaveBeenCalledWith("blob:1");
+    c.release();
+  });
+});
+
+describe("decodePreview", () => {
+  it("returns original bytes when original=true", async () => {
+    const blob = new Blob(["x"], { type: "image/jpeg" });
+    const createURL = vi.fn((b: Blob) => `blob:${Math.random()}`);
+    vi.stubGlobal("URL", { ...URL, createObjectURL: createURL });
+    try {
+      const result = await decodePreview(blob, true);
+      expect(result.original).toBe(true);
+      expect(createURL).toHaveBeenCalledWith(blob);
+      expect(result.url).toMatch(/^blob:/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("falls back to original when createImageBitmap rejects", async () => {
+    const blob = new Blob(["x"], { type: "image/heic" });
+    const createURL = vi.fn((b: Blob) => `blob:fallback`);
+    vi.stubGlobal("URL", { ...URL, createObjectURL: createURL });
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(() => Promise.reject(new Error())),
+    );
+    try {
+      const result = await decodePreview(blob, false);
+      expect(result.original).toBe(true);
+      expect(result.url).toBe("blob:fallback");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("returns original when canvas context is null", async () => {
+    const blob = new Blob(["x"], { type: "image/jpeg" });
+    const createURL = vi.fn((b: Blob) => `blob:nodraw`);
+    const bitmapClose = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL: createURL });
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(() =>
+        Promise.resolve({ width: 1024, height: 512, close: bitmapClose }),
+      ),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    try {
+      const result = await decodePreview(blob, false);
+      expect(result.original).toBe(true);
+      expect(bitmapClose).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("returns original when toBlob callback receives null", async () => {
+    const blob = new Blob(["x"], { type: "image/jpeg" });
+    const createURL = vi.fn((b: Blob) => `blob:encodefail`);
+    const bitmapClose = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL: createURL });
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(() =>
+        Promise.resolve({ width: 1024, height: 512, close: bitmapClose }),
+      ),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as any);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      (callback) => {
+        callback(null);
+      },
+    );
+    try {
+      const result = await decodePreview(blob, false);
+      expect(result.original).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("succeeds and returns encoded thumbnail URL", async () => {
+    const blob = new Blob(["x"], { type: "image/jpeg" });
+    let urlCounter = 0;
+    const createURL = vi.fn((b: Blob) => `blob:${++urlCounter}`);
+    const bitmapClose = vi.fn();
+    const encodedBlob = new Blob(["encoded"], { type: "image/webp" });
+    vi.stubGlobal("URL", { ...URL, createObjectURL: createURL });
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(() =>
+        Promise.resolve({ width: 1024, height: 512, close: bitmapClose }),
+      ),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as any);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      (callback) => {
+        callback(encodedBlob);
+      },
+    );
+    try {
+      const result = await decodePreview(blob, false);
+      expect(result.original).toBe(false);
+      expect(result.url).toMatch(/^blob:/);
+      expect(bitmapClose).toHaveBeenCalledOnce();
+      // The URL should come from the encoded blob, not the original
+      const createCall = createURL.mock.calls.find(
+        (call) => call[0] === encodedBlob,
+      );
+      expect(createCall).toBeDefined();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
   });
 });

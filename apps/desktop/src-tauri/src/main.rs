@@ -716,9 +716,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        add_library_with, is_allowed_navigation, locate_catalog_item, locate_catalog_item_request,
-        prepare_fresh_pick, require_token, search_items, search_items_request, token_is_current,
-        try_instance_lock, HostState, ReplacementCache,
+        add_library_with, blocking, cancel_scan, catalog_status, is_allowed_navigation,
+        list_folders, list_items, locate_catalog_item, locate_catalog_item_request,
+        prepare_fresh_pick, read_preview, rebuild_catalog, require_token, search_items,
+        search_items_request, token_is_current, try_instance_lock, worker_error, HostState,
+        ReplacementCache,
     };
     use crate::bridge::PreviewLimiter;
     use pixierge_core::catalog::CatalogService;
@@ -732,7 +734,16 @@ mod tests {
     ) -> Result<serde_json::Value, serde_json::Value> {
         let app = tauri::test::mock_builder()
             .manage(state)
-            .invoke_handler(tauri::generate_handler![search_items, locate_catalog_item])
+            .invoke_handler(tauri::generate_handler![
+                catalog_status,
+                list_folders,
+                list_items,
+                search_items,
+                locate_catalog_item,
+                cancel_scan,
+                rebuild_catalog,
+                read_preview
+            ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -1407,5 +1418,543 @@ mod tests {
             1,
             "a confirmation never opens the panel"
         );
+    }
+
+    #[test]
+    fn catalog_status_rejects_missing_and_blank_tokens_before_store() {
+        for token in [
+            serde_json::json!(null),
+            serde_json::json!(""),
+            serde_json::json!("  "),
+        ] {
+            let error = invoke_command(
+                test_state("d-doc"),
+                "catalog_status",
+                serde_json::json!({ "documentToken": token }),
+            )
+            .expect_err("missing/blank token must be rejected");
+            assert_eq!(error["code"], "SOURCE_EXPIRED");
+            assert_eq!(error["retryable"], true);
+        }
+    }
+
+    #[test]
+    fn list_folders_rejects_missing_and_stale_tokens_before_store() {
+        for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
+            let error = invoke_command(
+                test_state("d-doc"),
+                "list_folders",
+                serde_json::json!({
+                    "documentToken": token,
+                    "sourceId": "src-1",
+                    "parentId": null,
+                    "limit": 10,
+                    "cursor": null
+                }),
+            )
+            .expect_err("blank/stale token must be rejected");
+            assert_eq!(error["code"], "SOURCE_EXPIRED");
+        }
+        let missing = invoke_command(
+            test_state("d-doc"),
+            "list_folders",
+            serde_json::json!({
+                "sourceId": "src-1",
+                "parentId": null,
+                "limit": 10
+            }),
+        )
+        .expect_err("missing token must be rejected");
+        assert_eq!(missing["code"], "SOURCE_EXPIRED");
+    }
+
+    #[test]
+    fn list_items_rejects_missing_and_stale_tokens_before_store() {
+        for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
+            let error = invoke_command(
+                test_state("d-doc"),
+                "list_items",
+                serde_json::json!({
+                    "documentToken": token,
+                    "folderId": "0193b1a2-3b22-7d42-9f33-4d5e6f708192",
+                    "limit": 10,
+                    "cursor": null
+                }),
+            )
+            .expect_err("blank/stale token must be rejected");
+            assert_eq!(error["code"], "SOURCE_EXPIRED");
+        }
+    }
+
+    #[test]
+    fn cancel_scan_rejects_missing_and_stale_tokens_before_store() {
+        for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
+            let error = invoke_command(
+                test_state("d-doc"),
+                "cancel_scan",
+                serde_json::json!({
+                    "documentToken": token,
+                    "jobId": "job-123"
+                }),
+            )
+            .expect_err("blank/stale token must be rejected");
+            assert_eq!(error["code"], "SOURCE_EXPIRED");
+        }
+    }
+
+    #[test]
+    fn rebuild_catalog_rejects_missing_and_stale_tokens_before_store() {
+        for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
+            let error = invoke_command(
+                test_state("d-doc"),
+                "rebuild_catalog",
+                serde_json::json!({
+                    "documentToken": token,
+                    "confirm": "REBUILD"
+                }),
+            )
+            .expect_err("blank/stale token must be rejected");
+            assert_eq!(error["code"], "SOURCE_EXPIRED");
+        }
+    }
+
+    #[test]
+    fn read_preview_rejects_missing_and_stale_tokens_before_store() {
+        for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
+            let error = invoke_command(
+                test_state("d-doc"),
+                "read_preview",
+                serde_json::json!({
+                    "documentToken": token,
+                    "itemId": "item-1"
+                }),
+            )
+            .expect_err("blank/stale token must be rejected");
+            assert_eq!(error["code"], "SOURCE_EXPIRED");
+        }
+    }
+
+    #[test]
+    fn catalog_status_returns_store_shape_for_unavailable_service() {
+        let value = invoke_command(
+            test_state("d-doc"),
+            "catalog_status",
+            serde_json::json!({ "documentToken": "d-doc" }),
+        )
+        .expect("catalog_status with unavailable service");
+        // Exact shape for CatalogService::unavailable("test", "d-doc")
+        assert!(value.is_object());
+        assert_eq!(value["status"], "unavailable");
+        assert!(value["store"].is_object());
+        assert_eq!(value["store"]["state"], "unavailable");
+        assert_eq!(value["store"]["detail"], "test");
+        assert!(value["roots"].is_array());
+        assert_eq!(value["roots"].as_array().unwrap().len(), 0);
+        assert!(value["capabilities"].is_object());
+        assert!(value.get("code").is_none(), "no error envelope");
+    }
+
+    #[test]
+    fn list_folders_returns_approved_payload_shape_for_valid_source() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-ipc-listfolders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Documents");
+        std::fs::create_dir_all(root.join("subfolder")).unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        let registered = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": "d-doc",
+                "rootPath": root.to_str().unwrap(),
+                "displayName": "Documents",
+            }))
+            .unwrap();
+        service
+            .scan_source(
+                &serde_json::json!({
+                    "documentToken": "d-doc",
+                    "sourceId": registered.source.id,
+                }),
+                &mut |_| {},
+            )
+            .unwrap();
+        let state = HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        let value = invoke_command(
+            state,
+            "list_folders",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "sourceId": registered.source.id,
+                "parentId": null,
+                "limit": 10,
+                "cursor": null
+            }),
+        )
+        .expect("list_folders succeeds");
+        // Exact approved shape: folders carry name/relativePath/parentId, the
+        // page reports a numeric revision and no next cursor for one short page.
+        assert!(value["folders"].is_array());
+        assert!(value["nextCursor"].is_null());
+        assert!(value["revision"].is_number(), "revision is numeric");
+        let folders = value["folders"].as_array().unwrap();
+        let subfolder = folders
+            .iter()
+            .find(|folder| folder["name"] == "subfolder")
+            .expect("the created subfolder is listed");
+        assert_eq!(subfolder["name"], "subfolder");
+        assert!(subfolder["relativePath"].is_string());
+        assert!(
+            subfolder["parentId"].is_null() || subfolder["parentId"].is_string(),
+            "parentId is null or an id string"
+        );
+        assert!(subfolder["id"].is_string());
+        assert!(subfolder["depth"].is_number());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn list_items_returns_approved_payload_shape_for_valid_folder() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-ipc-listitems-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Pictures");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("alpha.jpg"), b"one").unwrap();
+        std::fs::write(root.join("beta.jpg"), b"two").unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        let registered = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": "d-doc",
+                "rootPath": root.to_str().unwrap(),
+                "displayName": "Pictures",
+            }))
+            .unwrap();
+        service
+            .scan_source(
+                &serde_json::json!({
+                    "documentToken": "d-doc",
+                    "sourceId": registered.source.id,
+                }),
+                &mut |_| {},
+            )
+            .unwrap();
+        let state = HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        let value = invoke_command(
+            state,
+            "list_items",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "folderId": registered.source.root_folder_id,
+                "limit": 10,
+                "cursor": null
+            }),
+        )
+        .expect("list_items succeeds");
+        // Exact approved shape: two indexed items, exact names, no cursor,
+        // numeric revision and total count.
+        assert!(value["items"].is_array());
+        assert!(value["nextCursor"].is_null());
+        assert!(value["revision"].is_number(), "revision is numeric");
+        assert_eq!(value["totalItems"], 2);
+        let mut names: Vec<&str> = value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["alpha.jpg", "beta.jpg"]);
+        for item in value["items"].as_array().unwrap() {
+            assert!(item["id"].is_string());
+            assert!(item["extension"].is_string());
+            assert!(item["byteSize"].is_number());
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cancel_scan_unknown_job_returns_not_running_shape() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-ipc-cancelscan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Test");
+        std::fs::create_dir_all(&root).unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        service
+            .ensure_source(&serde_json::json!({
+                "documentToken": "d-doc",
+                "rootPath": root.to_str().unwrap(),
+                "displayName": "Test",
+            }))
+            .unwrap();
+        let state = HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        // The engine validates the job id format; use a valid UUID.
+        let value = invoke_command(
+            state,
+            "cancel_scan",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "jobId": "0193b1a2-3b22-7d42-9f33-4d5e6f708192"
+            }),
+        )
+        .expect("cancel_scan on an unknown job is a normal answer, not an error");
+        // Exact notRunning shape from service.cancel_scan.
+        assert_eq!(value["status"], "notRunning");
+        assert_eq!(value["jobId"], "0193b1a2-3b22-7d42-9f33-4d5e6f708192");
+        let keys = value.as_object().unwrap().keys().collect::<Vec<_>>();
+        assert_eq!(keys, vec!["jobId", "status"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rebuild_catalog_invalid_confirmation_returns_invalid_request() {
+        let value = invoke_command(
+            test_state("d-doc"),
+            "rebuild_catalog",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "confirm": "wrong-confirmation"
+            }),
+        )
+        .expect_err("wrong confirmation must be INVALID_REQUEST");
+        assert_eq!(value["code"], "INVALID_REQUEST");
+        assert_eq!(value["retryable"], false);
+    }
+
+    #[test]
+    fn read_preview_missing_item_returns_typed_envelope() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-ipc-readpreview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Docs");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("note.txt"), b"content").unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        let registered = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": "d-doc",
+                "rootPath": root.to_str().unwrap(),
+                "displayName": "Docs",
+            }))
+            .unwrap();
+        service
+            .scan_source(
+                &serde_json::json!({
+                    "documentToken": "d-doc",
+                    "sourceId": registered.source.id,
+                }),
+                &mut |_| {},
+            )
+            .unwrap();
+        let state = HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        let error = invoke_command(
+            state,
+            "read_preview",
+            serde_json::json!({
+                "documentToken": "d-doc",
+                "itemId": "0193b1a2-3b22-7d42-9f33-4d5e6f708192"
+            }),
+        )
+        .expect_err("nonexistent item must be an error");
+        // Exact typed envelope for a missing item.
+        assert_eq!(error["code"], "ITEM_NOT_FOUND");
+        assert_eq!(error["retryable"], false);
+        assert_eq!(error["message"], "This image is no longer in the library.");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn worker_error_returns_store_unavailable_envelope() {
+        let envelope = worker_error("test detail");
+        assert_eq!(envelope.code, "STORE_UNAVAILABLE");
+        assert_eq!(
+            envelope.message,
+            "The library store cannot be opened. Try again."
+        );
+        assert!(envelope.retryable);
+        // detail is diagnostic, never in the envelope
+        assert!(envelope.conflict.is_none());
+        assert!(envelope.replacement_token.is_none());
+    }
+
+    #[test]
+    fn blocking_runs_on_tokio_and_returns_value() {
+        let result = tauri::async_runtime::block_on(blocking(|| 42));
+        assert_eq!(result.unwrap(), 42);
+    }
+
+    #[test]
+    fn add_library_with_registers_a_fresh_pick() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-addlib-fresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        let state = HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        let picked = std::path::PathBuf::from(&base).join("Library");
+        std::fs::create_dir_all(&picked).unwrap();
+        let registered = tauri::async_runtime::block_on(add_library_with(
+            &state,
+            Some("d-doc".to_owned()),
+            None,
+            |_| {
+                let path = picked.clone();
+                std::future::ready(Ok(Some(path)))
+            },
+        ))
+        .expect("registration succeeds");
+        assert_eq!(registered["status"], "registered");
+        assert_eq!(registered["created"], true);
+        assert!(registered["source"]["id"].is_string());
+        assert!(registered["source"]["displayName"].is_string());
+        assert!(registered["source"]["rootFolderId"].is_string());
+        // The registered source is visible in catalog_status and list_folders.
+        let status = service
+            .catalog_status(&serde_json::json!({ "documentToken": "d-doc" }))
+            .unwrap();
+        assert_eq!(status.roots.len(), 1);
+        let folders = service
+            .list_folders(&serde_json::json!({
+                "documentToken": "d-doc",
+                "sourceId": registered["source"]["id"].as_str().unwrap(),
+                "parentId": null,
+                "limit": 10,
+                "cursor": null,
+            }))
+            .unwrap();
+        assert_eq!(folders.folders.len(), 0); // root only, no subfolders
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn add_library_with_returns_cancelled_for_no_choice() {
+        let state = test_state("d-doc");
+        let result = tauri::async_runtime::block_on(add_library_with(
+            &state,
+            Some("d-doc".to_owned()),
+            None,
+            |_| std::future::ready(Ok(None)),
+        ))
+        .expect("cancelled is a success");
+        assert_eq!(result, serde_json::json!({ "status": "cancelled" }));
+    }
+
+    #[test]
+    fn add_library_with_replacement_confirmation_adopts_cached_candidate() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("pixierge-addlib-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let folder_a = base.join("A");
+        let folder_b = base.join("B");
+        std::fs::create_dir_all(&folder_a).unwrap();
+        std::fs::create_dir_all(&folder_b).unwrap();
+        let service = Arc::new(CatalogService::open_with_token(
+            base.join("catalog.sqlite3"),
+            "d-doc",
+        ));
+        // Register folder A at the same path folder B will occupy.
+        let first = service
+            .ensure_source(&serde_json::json!({
+                "documentToken": "d-doc",
+                "rootPath": folder_a.to_str().unwrap(),
+                "displayName": "A",
+            }))
+            .unwrap();
+        let source_a = first.source.id.clone();
+        // Remove A and put B at the same path to trigger replacement.
+        std::fs::remove_dir_all(&folder_a).unwrap();
+        std::fs::rename(&folder_b, &folder_a).unwrap();
+        let state = HostState {
+            service: Arc::clone(&service),
+            picker: AtomicBool::new(false),
+            replacements: ReplacementCache::new(),
+            previews: PreviewLimiter::new(),
+        };
+        // Attempt to register the new folder at the same path; it requires confirmation.
+        let error = tauri::async_runtime::block_on(add_library_with(
+            &state,
+            Some("d-doc".to_owned()),
+            None,
+            |_| {
+                let path = folder_a.clone();
+                std::future::ready(Ok(Some(path)))
+            },
+        ))
+        .expect_err("replacement requires confirmation");
+        assert_eq!(error.code, "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION");
+        let token = error.replacement_token.expect("a token is present");
+        // Confirm the cached candidate with the token.
+        let confirmed = tauri::async_runtime::block_on(add_library_with(
+            &state,
+            Some("d-doc".to_owned()),
+            Some(token.clone()),
+            |_| std::future::ready(Err(super::source_expired())),
+        ))
+        .expect("confirmation succeeds");
+        assert_eq!(confirmed["status"], "registered");
+        assert_eq!(confirmed["created"], false); // adoption, not a new creation
+        assert!(confirmed["source"]["id"].is_string());
+        // The source UUID is preserved through replacement adoption.
+        let status = service
+            .catalog_status(&serde_json::json!({ "documentToken": "d-doc" }))
+            .unwrap();
+        assert_eq!(status.roots.len(), 1);
+        assert_eq!(status.roots[0].source_id, source_a); // UUID preserved
+                                                         // Reusing the token fails.
+        let reuse = tauri::async_runtime::block_on(add_library_with(
+            &state,
+            Some("d-doc".to_owned()),
+            Some(token),
+            |_| std::future::ready(Err(super::source_expired())),
+        ))
+        .expect_err("reused token is expired");
+        assert_eq!(reuse.code, "SOURCE_EXPIRED");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

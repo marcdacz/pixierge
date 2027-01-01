@@ -95,8 +95,13 @@ npm run preflight -- browser
 npm run validate -- unit
 npm run validate -- browser --grep "mobile navigation"
 npm run validate -- performance
+npm run validate -- coverage
 npm run validate -- --full
 ```
+
+## Coverage policy
+
+The `npm run coverage` command runs frontend and Rust coverage collection, then validates against coverage policy floors. Configure floors and exceptions in `coverage-policy.json` at the repository root. Exceptions require owner approval, a reason, follow-up ID, approver and expiration date. Expired or malformed exceptions fail validation. Use `npm run validate -- coverage` to run the coverage policy gate in isolation.
 
 A focused browser run uses existing app and Storybook builds; rebuild changed inputs first with `npm run validate -- build` and `npm run validate -- storybook`. `npm run test:browser` rebuilds both automatically. The full automated gate includes tooling tests, unit tests, types, formatting, app/Storybook builds, browser tests and Rust checks. On macOS it also runs the native desktop smoke suite and screenshot comparisons. Independent review and any lifecycle criteria outside those scenarios still require their own evidence.
 
@@ -105,6 +110,8 @@ The full gate runs both existing performance budgets. Use `npm run validate -- s
 The local lint checks run with `npm run validate -- lint-frontend` and `npm run validate -- lint-rust`. Frontend lint covers production TypeScript and React, with type-aware rules, React Hooks checks and JSX accessibility rules. Rust lint covers all workspace targets. Install the pinned lint toolchain with `rustup toolchain install 1.97.1 --profile minimal --component clippy`.
 
 The existing React diagnostics are documented at their exact call sites, and the Rust baseline records exact diagnostic source text. New findings fail validation. Remove resolved lint suppressions with the fix. CI uses the same validator commands.
+
+Use `npm run coverage:frontend` to write frontend coverage to `.local/coverage/frontend/`. For the Rust workspace report, install the matching LLVM tools with `rustup component add llvm-tools-preview` and `cargo install cargo-llvm-cov --version 0.9.4 --locked`, then run `npm run coverage:rust`. It writes `.local/coverage/rust/coverage.json`, `coverage.lcov`, and `coverage-policy.json`. The Rust report excludes standalone integration test and search benchmark sources, and masks inline `#[cfg(test)]` item spans for policy totals while the raw report remains available. These reports establish the measured baseline for work on PR coverage gates.
 
 The runner writes full logs and a JSON report under ignored `.local/validation/<run>/`. Reports identify commands, exit codes, durations, environment and a Git HEAD plus source fingerprint (including nonignored dirty/untracked files). Source changes during a run prevent a passing report. Relevant dependency/environment changes also invalidate prior evidence; reports are not an automatic acceptance gate or cache.
 

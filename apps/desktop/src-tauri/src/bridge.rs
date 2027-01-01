@@ -543,4 +543,157 @@ mod tests {
             vec!["code", "message", "retryable"]
         );
     }
+
+    #[test]
+    fn invalid_request_is_the_approved_envelope() {
+        let envelope = invalid_request();
+        let value = serde_json::to_value(envelope).unwrap();
+        assert_eq!(value["code"], "INVALID_REQUEST");
+        assert_eq!(value["message"], "The request is invalid.");
+        assert_eq!(value["retryable"], false);
+        assert_eq!(
+            value.as_object().unwrap().keys().collect::<Vec<_>>(),
+            vec!["code", "message", "retryable"]
+        );
+    }
+
+    #[test]
+    fn message_error_carries_the_envelope_on_the_error_channel() {
+        let ids = JobIds {
+            job_id: "job-9".to_owned(),
+            source_id: "source-9".to_owned(),
+            run_id: "run-9".to_owned(),
+        };
+        let message = Message::error(ids, source_expired());
+        assert_eq!(message.channel, SCAN_ERROR_CHANNEL);
+        let value = message.to_value(7);
+        let mut keys = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, vec!["error", "jobId", "runId", "seq", "sourceId"]);
+        assert_eq!(value["jobId"], "job-9");
+        assert_eq!(value["sourceId"], "source-9");
+        assert_eq!(value["runId"], "run-9");
+        assert_eq!(value["seq"], 7);
+        assert_eq!(value["error"]["code"], "SOURCE_EXPIRED");
+        assert_eq!(value["error"]["retryable"], true);
+    }
+
+    #[test]
+    fn delivery_gate_default_behaves_like_new() {
+        let gate = DeliveryGate::default();
+        let mut delivered = Vec::new();
+        {
+            let mut emit = |seq: u64, message: Message| delivered.push((seq, message.channel));
+            gate.push(Message::event(&event()), &mut emit);
+        }
+        assert!(delivered.is_empty(), "a default gate starts closed");
+        {
+            let mut emit = |seq: u64, message: Message| delivered.push((seq, message.channel));
+            gate.open(&mut emit);
+        }
+        assert_eq!(delivered, vec![(2, SCAN_EVENT_CHANNEL)]);
+        // A second open is a no-op: nothing is re-emitted.
+        {
+            let mut emit = |seq: u64, message: Message| delivered.push((seq, message.channel));
+            gate.open(&mut emit);
+        }
+        assert_eq!(delivered.len(), 1, "reopening never replays");
+    }
+
+    #[test]
+    fn replacement_cache_evicts_the_oldest_candidate_over_capacity() {
+        let cache = ReplacementCache::new();
+        let now = Instant::now();
+        // Fill to capacity (8 entries).
+        for index in 0..MAX_PENDING_REPLACEMENTS {
+            cache.store_at(
+                format!("token-{index}"),
+                "doc-a",
+                PathBuf::from(format!("/p{index}")),
+                now,
+            );
+        }
+        // Verify the cache is at capacity.
+        for index in 0..MAX_PENDING_REPLACEMENTS {
+            assert!(
+                cache
+                    .take_at(&format!("token-{index}"), "doc-a", now)
+                    .is_some(),
+                "token-{index} is present at capacity"
+            );
+        }
+        // Re-add them all so the next store will trigger eviction.
+        for index in 0..MAX_PENDING_REPLACEMENTS {
+            cache.store_at(
+                format!("token-{index}"),
+                "doc-a",
+                PathBuf::from(format!("/p{index}")),
+                now,
+            );
+        }
+        // Now the cache is full again; adding one more evicts the oldest (token-0).
+        cache.store_at(
+            "overflow".to_owned(),
+            "doc-a",
+            PathBuf::from("/overflow"),
+            now,
+        );
+        assert_eq!(
+            cache.take_at("token-0", "doc-a", now),
+            None,
+            "the oldest is evicted"
+        );
+        assert_eq!(
+            cache.take_at("token-1", "doc-a", now),
+            Some(PathBuf::from("/p1")),
+            "the second-oldest survives"
+        );
+        assert_eq!(
+            cache.take_at("overflow", "doc-a", now),
+            Some(PathBuf::from("/overflow")),
+            "the newest is present"
+        );
+    }
+
+    #[test]
+    fn replacement_cache_clear_drops_every_candidate() {
+        let cache = ReplacementCache::new();
+        let now = Instant::now();
+        cache.store_at("a".to_owned(), "doc-a", PathBuf::from("/a"), now);
+        cache.store_at("b".to_owned(), "doc-b", PathBuf::from("/b"), now);
+        cache.clear();
+        assert_eq!(cache.take_at("a", "doc-a", now), None);
+        assert_eq!(cache.take_at("b", "doc-b", now), None);
+    }
+
+    #[test]
+    fn preview_limiter_default_honours_the_two_read_cap() {
+        use std::sync::Arc;
+        let limiter = Arc::new(PreviewLimiter::default());
+        let _first = limiter.acquire();
+        let _second = limiter.acquire();
+        let (acquired_tx, acquired_rx) = std::sync::mpsc::channel();
+        let third_limiter = Arc::clone(&limiter);
+        let third = std::thread::spawn(move || {
+            let _permit = third_limiter.acquire();
+            let _ = acquired_tx.send(());
+        });
+        assert!(
+            acquired_rx
+                .recv_timeout(Duration::from_millis(100))
+                .is_err(),
+            "the default limiter also caps at two in flight"
+        );
+        drop(_first);
+        acquired_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the waiting read proceeds once a slot is free");
+        third.join().unwrap();
+        drop(_second);
+    }
 }

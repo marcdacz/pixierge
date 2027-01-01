@@ -122,3 +122,51 @@ it("moves focus to the breadcrumb after hidden ancestor activation", async () =>
   expect(onSelect).toHaveBeenCalledWith("a");
   await waitFor(() => expect(document.activeElement).toBe(nav));
 });
+
+it("closes overflow popover on outside pointerdown", () => {
+  // Use a long folder trail to force overflow
+  const folders = [
+    folder("root", "Field notes"),
+    folder("a", "Very long collection name alpha", "root"),
+    folder("b", "Very long collection name beta", "a"),
+    folder("c", "Very long collection name gamma", "b"),
+    folder("d", "Very long collection name delta", "c"),
+    folder("e", "Very long collection name epsilon", "d"),
+    folder("f", "Very long collection name zeta", "e"),
+    folder("g", "Very long collection name eta", "f"),
+    folder("h", "Very long collection name theta", "g"),
+    folder("i", "Very long collection name iota", "h"),
+    folder("j", "Very long collection name kappa", "i"),
+    folder("k", "Very long collection name lambda", "j"),
+    folder("l", "Very long collection name mu", "k"),
+    folder("m", "Very long collection name nu", "l"),
+    folder("n", "Very long collection name xi", "m"),
+  ];
+  render(
+    <FolderBreadcrumbs
+      folder={folders[14]}
+      folders={folders}
+      onSelect={vi.fn()}
+    />,
+  );
+
+  // Find the overflow button
+  const buttons = screen.getAllByRole("button");
+  const moreButton = buttons.find((btn) =>
+    btn.getAttribute("aria-label")?.startsWith("Show"),
+  );
+
+  // Assert overflow button exists
+  expect(moreButton).toBeTruthy();
+  if (!moreButton) return;
+
+  fireEvent.click(moreButton);
+
+  // Assert popover opened
+  const dialog = screen.getByRole("dialog", { name: "Hidden folders" });
+  expect(dialog).toBeTruthy();
+
+  // Close popover with outside pointerdown
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("dialog", { name: "Hidden folders" })).toBeNull();
+});

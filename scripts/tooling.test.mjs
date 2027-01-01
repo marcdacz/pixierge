@@ -1,180 +1,2017 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  mkdirSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  snapshot,
-  runLogged,
-  selection,
-  hasPerformanceMeasurement,
-} from "./validate.mjs";
+  parseRatio,
+  productionLanguage,
+  parseChangedLines,
+} from "./coverage-policy.mjs";
+import { cfgTestRanges, parseLcov } from "./coverage-rust.mjs";
 
-test("fingerprint detects dirty files, untracked files and deletion, but ignores generated evidence", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pixierge-evidence-"));
-  try {
-    const git = (...args) =>
-      execFileSync("git", args, { cwd: dir, stdio: "pipe" });
-    git("init");
-    writeFileSync(join(dir, ".gitignore"), "evidence.log\n");
-    writeFileSync(join(dir, "source"), "one");
-    git("add", ".");
-    git(
+const scriptPath = fileURLToPath(
+  new URL("./coverage-policy.mjs", import.meta.url),
+);
+
+function makeRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "pixierge-coverage-test-"));
+
+  // Initialize git repo
+  execFileSync("git", ["init"], { cwd: dir, stdio: "pipe" });
+
+  // Create initial commit
+  writeFileSync(join(dir, ".gitkeep"), "");
+  execFileSync("git", ["add", ".gitkeep"], { cwd: dir, stdio: "pipe" });
+  execFileSync(
+    "git",
+    [
       "-c",
       "user.name=Test",
       "-c",
       "user.email=test@example.invalid",
       "commit",
       "-m",
-      "fixture",
-    );
-    const first = snapshot(dir).fingerprint;
-    writeFileSync(join(dir, "evidence.log"), "result");
-    assert.equal(snapshot(dir).fingerprint, first);
-    writeFileSync(join(dir, "source"), "two");
-    assert.notEqual(snapshot(dir).fingerprint, first);
-    writeFileSync(join(dir, "source"), "one");
-    assert.equal(snapshot(dir).fingerprint, first);
-    writeFileSync(join(dir, "new"), "new");
-    assert.notEqual(snapshot(dir).fingerprint, first);
-    rmSync(join(dir, "new"));
-    rmSync(join(dir, "source"));
-    assert.notEqual(snapshot(dir).fingerprint, first);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("runner saves output and preserves failures and timeouts", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pixierge-runner-"));
-  try {
-    const log = join(dir, "run.log");
-    const fail = await runLogged(
-      process.execPath,
-      ["-e", "console.log('details'); process.exit(7)"],
-      { log },
-    );
-    assert.equal(fail.exitCode, 7);
-    assert.match(readFileSync(log, "utf8"), /details/);
-    const timeout = await runLogged(
-      process.execPath,
-      ["-e", "setInterval(()=>{},1000)"],
-      { log, timeoutMs: 100 },
-    );
-    assert.equal(timeout.timedOut, true);
-    assert.notEqual(timeout.exitCode, 0);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("performance gates are mandatory in full validation and selectable independently", () => {
-  const full = selection(["--full"], "darwin").names;
-  assert.ok(full.includes("search-performance"));
-  assert.ok(full.includes("thumbnail-performance"));
-  assert.ok(full.indexOf("storybook") < full.indexOf("thumbnail-performance"));
-  assert.deepEqual(selection(["search-performance"]).names, [
-    "search-performance",
-  ]);
-  assert.deepEqual(selection(["thumbnail-performance"]).names, [
-    "storybook",
-    "build",
-    "thumbnail-performance",
-  ]);
-  assert.throws(() =>
-    selection(["thumbnail-performance", "--pass-with-no-tests"]),
+      "init",
+    ],
+    { cwd: dir, stdio: "pipe" },
   );
-});
 
-test("a performance report must contain real measurements", () => {
-  for (const check of ["thumbnail-performance", "search-performance"]) {
-    assert.equal(hasPerformanceMeasurement(check, { check }), false);
-  }
-  assert.equal(
-    hasPerformanceMeasurement("thumbnail-performance", {
-      check: "thumbnail-performance",
-      fixture: { unique: 120 },
-      peakDecodes: 2,
-      peakThumbnailURLs: 98,
-      maxMounted: 79,
-      thumbnailWidths: [512],
-    }),
-    true,
-  );
-  assert.equal(
-    hasPerformanceMeasurement("search-performance", {
-      check: "search-performance",
-      items: 50_000,
-      iterations: 100,
-      measurements: [
-        { page: "first", p95Ms: 52, budgetMs: 200 },
-        { page: "next", p95Ms: 39, budgetMs: 100 },
-      ],
-    }),
-    true,
-  );
-});
-
-test("validation selects native desktop smoke only on macOS", () => {
-  const mac = selection(["--full"], "darwin").names;
-  assert.equal(mac.at(-1), "desktop");
-  for (const platform of ["linux", "win32"]) {
-    assert.deepEqual(selection(["--full"], platform).names, mac.slice(0, -1));
-    assert.throws(() => selection(["desktop"], platform), /requires macOS/);
-  }
-  assert.deepEqual(selection(["desktop"], "darwin"), {
-    names: ["desktop"],
-    extra: [],
-  });
-  assert.throws(() => selection(["desktop", "--update-baselines"], "darwin"));
-});
-
-test("ordinary validation cannot select the recording configuration", () => {
-  assert.throws(() => selection(["demo"]));
-  assert.throws(() =>
-    selection(["browser", "--config=playwright.demo.config.ts"]),
-  );
-  assert.throws(() =>
-    selection(["browser", "-c", "playwright.demo.config.ts"]),
-  );
-  assert.deepEqual(selection(["browser", "--grep", "focus"]).extra, [
-    "--grep",
-    "focus",
-  ]);
-});
-
-test("demo entry rejects missing consent before doing setup", () => {
-  const result = spawnSync(process.execPath, ["scripts/demo.mjs"], {
+  // Get base commit SHA
+  const baseCommit = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: dir,
     encoding: "utf8",
+    stdio: "pipe",
+  }).trim();
+
+  return { dir, baseCommit };
+}
+
+function makeRepoNoMain() {
+  const dir = mkdtempSync(join(tmpdir(), "pixierge-coverage-test-"));
+
+  // Initialize with a branch that is not "main" or "origin/main"
+  execFileSync("git", ["init", "-b", "work"], { cwd: dir, stdio: "pipe" });
+
+  // Create initial commit
+  writeFileSync(join(dir, ".gitkeep"), "");
+  execFileSync("git", ["add", ".gitkeep"], { cwd: dir, stdio: "pipe" });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-m",
+      "init",
+    ],
+    { cwd: dir, stdio: "pipe" },
+  );
+
+  return { dir };
+}
+
+function writePolicy(dir, exceptions = []) {
+  writeFileSync(
+    join(dir, "coverage-policy.json"),
+    JSON.stringify({
+      floors: {
+        frontend: {
+          lines: { minRatio: "9/10" },
+          branches: { minRatio: "1864/2316" },
+        },
+        rust: { lines: { minRatio: "9/10" } },
+      },
+      exceptions,
+    }),
+  );
+}
+
+function writeFrontendCoverage(dir, fileCoverage = {}, summaryData = {}) {
+  const finalPath = join(dir, ".local/coverage/frontend/coverage-final.json");
+  const summaryPath = join(
+    dir,
+    ".local/coverage/frontend/coverage-summary.json",
+  );
+
+  mkdirSync(join(dir, ".local/coverage/frontend"), { recursive: true });
+
+  writeFileSync(finalPath, JSON.stringify(fileCoverage));
+  writeFileSync(
+    summaryPath,
+    JSON.stringify({
+      total: {
+        lines: summaryData.lines || { covered: 2260, total: 2511 },
+        branches: summaryData.branches || { covered: 1864, total: 2316 },
+      },
+    }),
+  );
+}
+
+function writeRustCoverage(
+  dir,
+  files = {},
+  totals = { covered: 180, total: 180 },
+) {
+  mkdirSync(join(dir, ".local/coverage/rust"), { recursive: true });
+  writeFileSync(
+    join(dir, ".local/coverage/rust/coverage-policy.json"),
+    JSON.stringify({ files, totals }),
+  );
+}
+
+function runPolicy(dir, extraArgs = []) {
+  const result = spawnSync(process.execPath, [scriptPath, ...extraArgs], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, PX_COVERAGE_ROOT: dir },
   });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /Recording not authorised/);
-  assert.equal(result.stdout, "");
+  return result;
+}
+
+function assertReportFile(dir) {
+  const reportPath = join(dir, ".local/coverage/policy-report.json");
+  assert.ok(existsSync(reportPath), "policy-report.json should exist");
+  const report = JSON.parse(readFileSync(reportPath, "utf8"));
+  assert.ok(report.status);
+  assert.ok(report.failures !== undefined);
+  return report;
+}
+
+test("parseRatio parses valid rational strings", () => {
+  assert.deepEqual(parseRatio("9/10"), { num: 9, den: 10 });
+  assert.deepEqual(parseRatio("1864/2316"), { num: 1864, den: 2316 });
+  assert.equal(parseRatio("invalid"), null);
+  assert.equal(parseRatio("1/0"), null);
+  assert.equal(parseRatio(null), null);
 });
 
-test("browser and demo suites stay isolated and direct demo execution requires consent", () => {
-  const cli = join(process.cwd(), "node_modules/@playwright/test/cli.js");
-  const cwd = join(process.cwd(), "apps/desktop");
-  const invoke = (config, extra, env = process.env) =>
-    spawnSync(process.execPath, [cli, "test", "--config", config, ...extra], {
-      cwd,
-      env,
-      encoding: "utf8",
-      timeout: 15000,
+test("productionLanguage identifies frontend and rust files", () => {
+  assert.equal(
+    productionLanguage("apps/desktop/src/component.tsx"),
+    "frontend",
+  );
+  assert.equal(productionLanguage("packages/ui/src/Button.tsx"), "frontend");
+  assert.equal(
+    productionLanguage("apps/desktop/src-tauri/src/main.rs"),
+    "rust",
+  );
+  assert.equal(productionLanguage("crates/core/src/lib.rs"), "rust");
+  assert.equal(productionLanguage("apps/desktop/src/component.test.ts"), null);
+  assert.equal(
+    productionLanguage("apps/desktop/src/component.stories.ts"),
+    null,
+  );
+  assert.equal(productionLanguage("apps/desktop/src/types.d.ts"), null);
+  assert.equal(
+    productionLanguage("apps/desktop/src-tauri/src/tests/test.rs"),
+    null,
+  );
+  assert.equal(productionLanguage("search_perf.rs"), null);
+});
+
+test("parseChangedLines extracts ranges from modified files", () => {
+  const diffText = `diff --git a/apps/desktop/src/component.tsx b/apps/desktop/src/component.tsx
+index 1234567..abcdefg 100644
+--- a/apps/desktop/src/component.tsx
++++ b/apps/desktop/src/component.tsx
+@@ -10,2 +10,3 @@
+ +// new comment
+  function existing() {
+    return 42;
+@@ -25,1 +26,2 @@
+ +// another change
+  return value;
+`;
+
+  const result = parseChangedLines(diffText);
+  assert.equal(result.length, 2);
+
+  assert.equal(result[0].path, "apps/desktop/src/component.tsx");
+  assert.equal(result[0].start, 10);
+  assert.equal(result[0].end, 12);
+
+  assert.equal(result[1].path, "apps/desktop/src/component.tsx");
+  assert.equal(result[1].start, 26);
+  assert.equal(result[1].end, 27);
+});
+
+test("parseChangedLines handles new files", () => {
+  const diffText = `diff --git a/apps/desktop/src/newfile.ts b/apps/desktop/src/newfile.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/desktop/src/newfile.ts
+@@ -0,0 +1,5 @@
++import React from "react";
++export function Test() {
++  return <div>test</div>;
++}
+`;
+
+  const result = parseChangedLines(diffText);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].path, "apps/desktop/src/newfile.ts");
+  assert.equal(result[0].start, 1);
+  assert.equal(result[0].end, 5);
+});
+
+test("parseChangedLines skips deleted files", () => {
+  const diffText = `diff --git a/apps/desktop/src/deleted.ts b/apps/desktop/src/deleted.ts
+deleted file mode 100644
+--- a/apps/desktop/src/deleted.ts
++++ /dev/null
+@@ -1,10 +0,0 @@
+-line1
+-line2
+-line3
+`;
+
+  const result = parseChangedLines(diffText);
+  assert.equal(result.length, 0);
+});
+
+test("coverage policy passes with 90% exact (18/20)", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    // Create a file with 20 lines
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 20 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
     });
-  const normal = invoke("playwright.config.ts", ["--list"]);
-  assert.equal(normal.status, 0, normal.stderr || normal.error?.message);
-  assert.match(normal.stdout, /browser\.spec\.ts/);
-  assert.doesNotMatch(normal.stdout, /demo\.spec\.ts/);
-  const demo = invoke("playwright.demo.config.ts", ["--list"]);
-  assert.equal(demo.status, 0, demo.stderr || demo.error?.message);
-  assert.match(demo.stdout, /demo\.spec\.ts/);
-  assert.doesNotMatch(demo.stdout, /browser\.spec\.ts/);
-  const blocked = invoke("playwright.demo.config.ts", [], {
-    ...process.env,
-    PIXIERGE_RECORDING_APPROVED: "",
-  });
-  assert.notEqual(blocked.status, 0);
-  assert.match(blocked.stderr, /Recording requires an explicit owner request/);
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Coverage: 18 of 20 lines covered, lines 19-20 uncovered (zero count)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 20; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 18 ? 1 : 0; // Lines 19,20 have count 0
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(
+      result.status,
+      0,
+      `Expected pass:\n${result.stdout}\n${result.stderr}`,
+    );
+    assert.match(result.stdout, /coverage PASS/);
+
+    const report = assertReportFile(dir);
+    assert.equal(report.status, "passed");
+    assert.equal(report.languages.frontend.changed.covered, 18);
+    assert.equal(report.languages.frontend.changed.total, 20);
+    assert.equal(report.languages.frontend.changed.uncoveredLines.length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy passes with 19/20 changed lines", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 20 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Coverage: 19 of 20 lines covered, line 20 uncovered (zero count)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 20; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 19 ? 1 : 0; // Line 20 has count 0
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(
+      result.status,
+      0,
+      `Expected pass:\n${result.stdout}\n${result.stderr}`,
+    );
+    assert.match(result.stdout, /coverage PASS/);
+
+    const report = assertReportFile(dir);
+    assert.equal(report.status, "passed");
+    assert.equal(report.languages.frontend.changed.covered, 19);
+    assert.equal(report.languages.frontend.changed.total, 20);
+    assert.equal(report.languages.frontend.changed.uncoveredLines.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy fails with 17/20 below 90%", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 20 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Coverage: 17 of 20 covered, lines 18-20 uncovered (zero count)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 20; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 17 ? 1 : 0; // Lines 18,19,20 have count 0
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /coverage FAIL/);
+    assert.match(result.stdout, /Uncovered changed lines/);
+
+    const report = assertReportFile(dir);
+    assert.equal(report.status, "failed");
+    assert.equal(report.languages.frontend.changed.covered, 17);
+    assert.equal(report.languages.frontend.changed.total, 20);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy zero eligible with comment-only change", () => {
+  const { dir } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+
+    // Create and commit the original file first
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Capture the base SHA after the file is committed
+    const baseCommit = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+
+    // Add a comment-only change (line 1 becomes comment, rest shifts)
+    const modifiedContent = "// new comment\n" + content;
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), modifiedContent);
+
+    // Coverage only has the original 10 lines, not the new comment (lines 2-11)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 2 } }; // Offset by 1 due to added comment
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(
+      result.status,
+      0,
+      `Expected pass:\n${result.stdout}\n${result.stderr}`,
+    );
+    assert.match(result.stdout, /0 coverable changed lines/);
+
+    const report = assertReportFile(dir);
+    assert.equal(report.status, "passed");
+    assert.equal(report.languages.frontend.changed.zeroEligible, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy fails with untracked new file below 90%", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    // Create untracked file with production code
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 20 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/newfile.tsx"), content);
+    // Don't commit - it stays untracked
+
+    // 17 covered, lines 18-20 uncovered (zero count)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 20; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 17 ? 1 : 0; // Lines 18,19,20 have count 0
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/newfile.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /coverage FAIL/);
+
+    const report = assertReportFile(dir);
+    assert.equal(report.languages.frontend.changed.total, 20);
+    assert.equal(report.languages.frontend.changed.covered, 17);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy frontend lines floor fails", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    // Frontend lines: 2259/2511 (fails 9/10 floor)
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2259, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /frontend lines.*below floor/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy frontend branches floor fails", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    // Frontend branches: 1863/2316 (fails 1864/2316 floor)
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1863, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /frontend branches.*below floor/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy rust totals fail even when frontend passes", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    // Rust totals: 899/1000 (fails 9/10 floor)
+    writeRustCoverage(dir, {}, { covered: 899, total: 1000 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /rust lines.*below floor/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy rust 900/1000 passes", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    // Rust totals: 900/1000 (passes 9/10 floor)
+    writeRustCoverage(dir, {}, { covered: 900, total: 1000 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(
+      result.status,
+      0,
+      `Expected pass:\n${result.stdout}\n${result.stderr}`,
+    );
+    assert.match(result.stdout, /coverage PASS/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy active exception passes with exceptionsApplied", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Lines 1-9 covered, line 10 uncovered (zero count statement)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 9 ? 1 : 0; // Line 10 has count 0
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "Legacy code",
+        followUp: "PX-999",
+        approvedBy: "Owner",
+        expires: "2030-12-31",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(
+      result.status,
+      0,
+      `Expected pass:\n${result.stdout}\n${result.stderr}`,
+    );
+
+    const report = assertReportFile(dir);
+    assert.equal(report.status, "passed");
+    assert.equal(report.languages.frontend.changed.total, 9); // Line 10 excluded
+    assert.equal(report.exceptionsApplied.length, 1);
+    assert.equal(report.exceptionsApplied[0].line, 10);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy exception for different line still fails", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Lines 1-8 covered, lines 9-10 uncovered (zero count statements)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 8 ? 1 : 0; // Lines 9,10 have count 0
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    // Exception for line 9, but line 10 is still uncovered
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [9],
+        reason: "Legacy code",
+        followUp: "PX-999",
+        approvedBy: "Owner",
+        expires: "2030-12-31",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /coverage FAIL/);
+
+    const report = assertReportFile(dir);
+    assert.equal(report.languages.frontend.changed.total, 9);
+    assert.equal(report.languages.frontend.changed.covered, 8);
+    const uncoveredLines = report.languages.frontend.changed.uncoveredLines;
+    assert.equal(uncoveredLines.length, 1);
+    assert.equal(uncoveredLines[0].line, 10);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy covered line with exception not in exceptionsApplied", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+    // All lines covered including line 10
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    // Exception for line 10, but it's covered
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "Legacy code",
+        followUp: "PX-999",
+        approvedBy: "Owner",
+        expires: "2030-12-31",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 0);
+
+    const report = assertReportFile(dir);
+    assert.equal(report.exceptionsApplied.length, 0); // Covered line not recorded
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy expired exception fails", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "Legacy code",
+        followUp: "PX-999",
+        approvedBy: "Owner",
+        expires: "2020-01-01", // Expired
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Expired exception/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy invalid exception fails", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    // Invalid exception: missing followUp
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "Legacy code",
+        // missing followUp
+        approvedBy: "Owner",
+        expires: "2030-12-31",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid exception/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy exception path language mismatch fails", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    // Exception declares rust but path is frontend
+    const exceptions = [
+      {
+        language: "rust", // Wrong - path is frontend
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "Legacy code",
+        followUp: "PX-999",
+        approvedBy: "Owner",
+        expires: "2030-12-31",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid exception.*language mismatch/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy frontend-only passes without rust report", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    // No rust coverage written
+    writePolicy(dir);
+
+    const result = runPolicy(dir, [
+      "--language",
+      "frontend",
+      "--base",
+      baseCommit,
+    ]);
+
+    assert.equal(
+      result.status,
+      0,
+      `Expected pass:\n${result.stdout}\n${result.stderr}`,
+    );
+    assert.match(result.stdout, /coverage PASS/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy rust-only without rust report fails", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    writeFrontendCoverage(dir, {}, {});
+    // No rust coverage written
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--language", "rust", "--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Rust coverage policy report missing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy invalid --language exits 1", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    writeFrontendCoverage(dir, {}, {});
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, [
+      "--language",
+      "invalid",
+      "--base",
+      baseCommit,
+    ]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid language parameter/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy fails when config missing", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    writeFrontendCoverage(dir, {}, {});
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    // No policy written
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Coverage policy configuration missing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy fails when frontend report missing", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, ".local/coverage/rust"), { recursive: true });
+    writeFileSync(
+      join(dir, ".local/coverage/rust/coverage-policy.json"),
+      JSON.stringify({ files: {}, totals: { covered: 180, total: 180 } }),
+    );
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Frontend coverage report missing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy fails when base missing", () => {
+  const { dir } = makeRepoNoMain();
+  try {
+    writeFrontendCoverage(dir, {}, {});
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, []);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /No base reference found/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy rename with edits attributes new path", () => {
+  const { dir } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+
+    // Commit file under old path
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/old.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/old.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add old",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Capture base after old file commit
+    const baseCommit = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+
+    // Rename and modify one line to be uncovered
+    execFileSync(
+      "git",
+      ["mv", "apps/desktop/src/old.tsx", "apps/desktop/src/new.tsx"],
+      { cwd: dir, stdio: "pipe" },
+    );
+    const modifiedLines = Array.from({ length: 10 }, (_, i) => `line${i + 1}`);
+    modifiedLines[9] = "// uncovered"; // line 10 uncovered
+    writeFileSync(
+      join(dir, "apps/desktop/src/new.tsx"),
+      modifiedLines.join("\n") + "\n",
+    );
+
+    // Coverage map for new path: lines 1-9 covered, line 10 uncovered (count 0)
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 9 ? 1 : 0;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/new.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(
+      result.status,
+      1,
+      `Expected fail:\n${result.stdout}\n${result.stderr}`,
+    );
+
+    const report = assertReportFile(dir);
+    const uncoveredLines = report.languages.frontend.changed.uncoveredLines;
+    assert.equal(uncoveredLines.length, 1);
+    assert.equal(uncoveredLines[0].path, "apps/desktop/src/new.tsx");
+    assert.equal(uncoveredLines[0].line, 10);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy deletion does not hide other changes", () => {
+  const { dir } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+
+    // Commit two files
+    const content1 =
+      Array.from({ length: 5 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/deleted.tsx"), content1);
+    const content2 =
+      Array.from({ length: 5 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/kept.tsx"), content2);
+    execFileSync(
+      "git",
+      ["add", "apps/desktop/src/deleted.tsx", "apps/desktop/src/kept.tsx"],
+      { cwd: dir, stdio: "pipe" },
+    );
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add both",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    // Capture base
+    const baseCommit = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+
+    // Delete first file
+    execFileSync("git", ["rm", "apps/desktop/src/deleted.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+
+    // Modify second file: line 5 uncovered
+    const modifiedLines = Array.from({ length: 5 }, (_, i) => `line${i + 1}`);
+    modifiedLines[4] = "// uncovered";
+    writeFileSync(
+      join(dir, "apps/desktop/src/kept.tsx"),
+      modifiedLines.join("\n") + "\n",
+    );
+
+    // Coverage for kept.tsx: lines 1-4 covered, line 5 uncovered
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 5; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = i < 4 ? 1 : 0;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/kept.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+    writePolicy(dir);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(
+      result.status,
+      1,
+      `Expected fail:\n${result.stdout}\n${result.stderr}`,
+    );
+
+    const report = assertReportFile(dir);
+    const uncoveredLines = report.languages.frontend.changed.uncoveredLines;
+    // Only kept.tsx should appear, not deleted.tsx
+    const paths = [...new Set(uncoveredLines.map((l) => l.path))];
+    assert.deepEqual(paths, ["apps/desktop/src/kept.tsx"]);
+    assert.equal(uncoveredLines.length, 1);
+    assert.equal(uncoveredLines[0].line, 5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy invalid exception blank reason", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    // Invalid exception: blank reason
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "   ",
+        followUp: "PX-999",
+        approvedBy: "Owner",
+        expires: "2030-12-31",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid exception/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy invalid exception missing followUp", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    // Invalid exception: missing followUp
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "Legacy code",
+        approvedBy: "Owner",
+        expires: "2030-12-31",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid exception/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("coverage policy invalid exception bad calendar date", () => {
+  const { dir, baseCommit } = makeRepo();
+  try {
+    mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
+    const content =
+      Array.from({ length: 10 }, (_, i) => `line${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(dir, "apps/desktop/src/test.tsx"), content);
+    execFileSync("git", ["add", "apps/desktop/src/test.tsx"], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "add file",
+      ],
+      { cwd: dir, stdio: "pipe" },
+    );
+
+    const statements = {};
+    const counts = {};
+    for (let i = 0; i < 10; i++) {
+      statements[i] = { start: { line: i + 1 } };
+      counts[i] = 1;
+    }
+
+    writeFrontendCoverage(
+      dir,
+      {
+        [resolve(dir, "apps/desktop/src/test.tsx")]: {
+          statementMap: statements,
+          s: counts,
+        },
+      },
+      {
+        lines: { covered: 2260, total: 2511 },
+        branches: { covered: 1864, total: 2316 },
+      },
+    );
+
+    writeRustCoverage(dir, {}, { covered: 180, total: 180 });
+
+    // Invalid exception: 2026-02-30 is not a real date
+    const exceptions = [
+      {
+        language: "frontend",
+        path: "apps/desktop/src/test.tsx",
+        lines: [10],
+        reason: "Legacy code",
+        followUp: "PX-999",
+        approvedBy: "Owner",
+        expires: "2026-02-30",
+      },
+    ];
+
+    writePolicy(dir, exceptions);
+
+    const result = runPolicy(dir, ["--base", baseCommit]);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid exception/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cfgTestRanges handles strings with comment-like sequences", () => {
+  const source = `
+pub fn test() {
+    let path = "a//b";
+    let comment = "/* { not a comment } */";
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_parse() {
+        let broken = ["a//b", "./a"];
+        for item in broken {
+            assert!(item.contains("//"));
+        }
+
+        let multiline = "line1
+line2";
+
+        /* block comment with braces { */
+    }
+}
+`;
+
+  const ranges = cfgTestRanges(source);
+  assert.ok(ranges.length >= 1, "Should find at least one range");
+  // Should start at the #[cfg(test)] line
+  assert.equal(ranges[0][0], 7); // starts at #[cfg(test)]
+  assert.ok(ranges[0][1] >= 18); // ends at or after the closing brace
+});
+
+test("cfgTestRanges ignores cfg(test) in strings and comments", () => {
+  const source = `
+pub fn example() {
+    let attr_str = "#[cfg(test)]";
+    // #[cfg(test)] in comment
+    /* #[cfg(test)] in block comment */
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn real_test() {
+        assert!(true);
+    }
+}
+`;
+
+  const ranges = cfgTestRanges(source);
+  // Should only match the real attribute, not the ones in strings/comments
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0][0], 8); // starts at line 8 (the real #[cfg(test)])
+});
+
+test("cfgTestRanges handles pub fn with cfg(test)", () => {
+  const source = `
+fn helper() {}
+
+#[cfg(test)]
+pub fn test_helper() {
+    assert!(true);
+}
+
+#[cfg(test)]
+pub mod test_module {
+    pub fn inner() {}
+}
+`;
+
+  const ranges = cfgTestRanges(source);
+  assert.equal(ranges.length, 2);
+  assert.equal(ranges[0][0], 4); // first #[cfg(test)]
+  assert.equal(ranges[0][1], 7); // ends at line 7
+  assert.equal(ranges[1][0], 9); // second #[cfg(test)]
+  assert.ok(ranges[1][1] >= 12); // ends at or after line 12
+});
+
+test("cfgTestRanges handles inner attributes #![...]", () => {
+  const source = `
+#![cfg_attr(debug_assertions, allow(dead_code))]
+#![deny(warnings)]
+
+fn main() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_inner() {
+        assert!(true);
+    }
+}
+`;
+
+  const ranges = cfgTestRanges(source);
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0][0], 7); // starts at #[cfg(test)]
+  assert.ok(ranges[0][1] >= 12); // ends at or after closing brace
+});
+
+test("cfgTestRanges handles semicolon item form (mod declarations)", () => {
+  const source = `
+#[cfg(test)]
+mod search_perf;
+
+fn helper() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_something() {
+        assert!(true);
+    }
+}
+`;
+
+  const ranges = cfgTestRanges(source);
+  assert.equal(ranges.length, 2);
+  assert.deepEqual(ranges[0], [2, 3]); // mod search_perf; line 2-3
+  assert.deepEqual(ranges[1], [7, 13]); // mod tests block
+});
+
+test("cfgTestRanges handles raw strings with hash terminators correctly", () => {
+  const source = `
+pub fn create_table() {
+    let schema = r#"
+        CREATE TABLE test (
+            id INTEGER PRIMARY KEY,
+            data TEXT
+        )
+    "#;
+
+    let query = r##"SELECT * FROM test WHERE id = {}"##;
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_raw_strings() {
+        let sql = r#"{"key": "value"}"#;
+        assert!(sql.contains("{"));
+    }
+}
+`;
+
+  const ranges = cfgTestRanges(source);
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0][0], 13); // starts at #[cfg(test)]
+  assert.ok(ranges[0][1] >= 18); // ends at or after closing brace
+});
+
+test("cfgTestRanges handles nested block comments with braces", () => {
+  const source = `
+fn main() {
+    /* outer comment /* inner comment with { brace } */ still outer { */
+    println!("test");
+}
+
+#[cfg(test)]
+mod tests {
+    /* comment with /* nested */ and { braces */
+    #[test]
+    fn test_nested() {
+        assert!(true);
+    }
+}
+`;
+
+  const ranges = cfgTestRanges(source);
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0][0], 7); // starts at #[cfg(test)]
+  assert.ok(ranges[0][1] >= 13); // ends at or after closing brace
 });

@@ -269,4 +269,272 @@ mod tests {
             vec!["code", "message", "retryable"]
         );
     }
+
+    #[test]
+    fn every_variant_carries_its_approved_code_message_and_retryability() {
+        let cases: &[(CatalogError, &str, &str, bool)] = &[
+            (
+                CatalogError::InvalidRequest,
+                "INVALID_REQUEST",
+                INVALID_REQUEST_MESSAGE,
+                false,
+            ),
+            (
+                CatalogError::SourceNotFound,
+                "SOURCE_NOT_FOUND",
+                SOURCE_NOT_FOUND_MESSAGE,
+                false,
+            ),
+            (
+                CatalogError::SourceExpired,
+                "SOURCE_EXPIRED",
+                SOURCE_EXPIRED_MESSAGE,
+                true,
+            ),
+            (
+                CatalogError::StaleCursor,
+                "STALE_CURSOR",
+                STALE_CURSOR_MESSAGE,
+                true,
+            ),
+            (
+                CatalogError::SourceOverlaps {
+                    source_id: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60".to_owned(),
+                    display_name: "Pictures".to_owned(),
+                    relation: OverlapRelation::Contains,
+                },
+                "SOURCE_OVERLAPS",
+                "This folder overlaps \"Pictures\". Choose a different folder.",
+                false,
+            ),
+            (
+                CatalogError::StoreUnavailable {
+                    detail: "startup detail".to_owned(),
+                },
+                "STORE_UNAVAILABLE",
+                STORE_UNAVAILABLE_MESSAGE,
+                true,
+            ),
+            (
+                CatalogError::StoreCorrupt {
+                    detail: "damaged detail".to_owned(),
+                },
+                "STORE_CORRUPT",
+                STORE_CORRUPT_MESSAGE,
+                false,
+            ),
+            (
+                CatalogError::StoreVersionUnsupported { found: 7 },
+                "STORE_VERSION_UNSUPPORTED",
+                STORE_VERSION_UNSUPPORTED_MESSAGE,
+                false,
+            ),
+            (
+                CatalogError::SourceUnavailable,
+                "SOURCE_UNAVAILABLE",
+                SOURCE_UNAVAILABLE_MESSAGE,
+                true,
+            ),
+            (
+                CatalogError::AccessDenied,
+                "ACCESS_DENIED",
+                ACCESS_DENIED_MESSAGE,
+                true,
+            ),
+            (
+                CatalogError::ItemNotFound,
+                "ITEM_NOT_FOUND",
+                ITEM_NOT_FOUND_MESSAGE,
+                false,
+            ),
+            (
+                CatalogError::PreviewUnsupported,
+                "PREVIEW_UNSUPPORTED",
+                PREVIEW_UNSUPPORTED_MESSAGE,
+                false,
+            ),
+            (
+                CatalogError::PreviewTooLarge,
+                "PREVIEW_TOO_LARGE",
+                PREVIEW_TOO_LARGE_MESSAGE,
+                false,
+            ),
+            (
+                CatalogError::SourceReplacementRequiresConfirmation {
+                    replacement_token: "tok-1".to_owned(),
+                },
+                "SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION",
+                SOURCE_REPLACEMENT_REQUIRES_CONFIRMATION_MESSAGE,
+                false,
+            ),
+        ];
+        for (error, code, message, retryable) in cases {
+            assert_eq!(error.code(), *code);
+            assert_eq!(error.message(), *message);
+            assert_eq!(error.retryable(), *retryable, "{code}");
+        }
+    }
+
+    #[test]
+    fn detail_and_special_fields_exist_only_where_the_contract_defines_them() {
+        let unavailable = CatalogError::StoreUnavailable {
+            detail: "startup detail".to_owned(),
+        };
+        assert_eq!(unavailable.detail(), Some("startup detail"));
+        let corrupt = CatalogError::StoreCorrupt {
+            detail: "damaged detail".to_owned(),
+        };
+        assert_eq!(corrupt.detail(), Some("damaged detail"));
+        // A message-only variant never leaks a diagnostic detail.
+        assert_eq!(CatalogError::InvalidRequest.detail(), None);
+        assert_eq!(CatalogError::SourceNotFound.detail(), None);
+
+        let replacement = CatalogError::SourceReplacementRequiresConfirmation {
+            replacement_token: "tok-1".to_owned(),
+        };
+        assert_eq!(replacement.replacement_token().as_deref(), Some("tok-1"));
+        assert_eq!(CatalogError::InvalidRequest.replacement_token(), None);
+
+        let overlap = CatalogError::SourceOverlaps {
+            source_id: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60".to_owned(),
+            display_name: "Pictures".to_owned(),
+            relation: OverlapRelation::Contains,
+        };
+        let conflict = overlap.conflict().expect("overlap carries a conflict");
+        assert_eq!(conflict.source_id, "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60");
+        assert_eq!(conflict.display_name, "Pictures");
+        assert_eq!(conflict.relation, "contains");
+        assert_eq!(CatalogError::SourceNotFound.conflict(), None);
+        assert_eq!(
+            overlap.envelope().conflict.map(|c| c.relation.to_owned()),
+            Some("contains".to_owned())
+        );
+    }
+
+    #[test]
+    fn display_is_the_envelope_shape_with_an_optional_parenthesised_detail() {
+        assert_eq!(
+            CatalogError::InvalidRequest.to_string(),
+            "INVALID_REQUEST: The request is invalid."
+        );
+        assert_eq!(
+            CatalogError::StoreCorrupt {
+                detail: "damaged detail".to_owned()
+            }
+            .to_string(),
+            "STORE_CORRUPT: The library store is damaged. Keep a copy and start a \
+             new library. (damaged detail)"
+        );
+        assert_eq!(
+            CatalogError::StoreUnavailable {
+                detail: "startup detail".to_owned()
+            }
+            .to_string(),
+            "STORE_UNAVAILABLE: The library store cannot be opened. Try again. \
+             (startup detail)"
+        );
+    }
+
+    #[test]
+    fn envelopes_carry_exactly_the_fields_the_contract_defines() {
+        let overlap = serde_json::to_value(
+            CatalogError::SourceOverlaps {
+                source_id: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60".to_owned(),
+                display_name: "Pictures".to_owned(),
+                relation: OverlapRelation::ContainedBy,
+            }
+            .envelope(),
+        )
+        .unwrap();
+        assert_eq!(
+            overlap.as_object().unwrap().keys().collect::<Vec<_>>(),
+            vec!["code", "conflict", "message", "retryable"]
+        );
+
+        let replacement = serde_json::to_value(
+            CatalogError::SourceReplacementRequiresConfirmation {
+                replacement_token: "tok-1".to_owned(),
+            }
+            .envelope(),
+        )
+        .unwrap();
+        assert_eq!(
+            replacement.as_object().unwrap().keys().collect::<Vec<_>>(),
+            vec!["code", "message", "replacementToken", "retryable"]
+        );
+        assert_eq!(replacement["replacementToken"], "tok-1");
+        assert!(replacement.get("conflict").is_none());
+
+        // A plain error is the three approved fields and nothing else.
+        let plain = serde_json::to_value(CatalogError::ItemNotFound.envelope()).unwrap();
+        assert_eq!(
+            plain.as_object().unwrap().keys().collect::<Vec<_>>(),
+            vec!["code", "message", "retryable"]
+        );
+        assert_eq!(plain["retryable"], false);
+    }
+
+    #[test]
+    fn sqlite_failures_map_onto_the_three_store_codes() {
+        let not_a_database = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(26), // SQLITE_NOTADB
+            Some("file is not a database".to_owned()),
+        );
+        assert_eq!(
+            store_error_from_sql(&not_a_database),
+            CatalogError::StoreCorrupt {
+                detail: "file is not a database".to_owned()
+            }
+        );
+
+        let corrupt = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(0xb), // SQLITE_CORRUPT
+            Some("database disk image is malformed".to_owned()),
+        );
+        assert_eq!(
+            store_error_from_sql(&corrupt),
+            CatalogError::StoreCorrupt {
+                detail: "database disk image is malformed".to_owned()
+            }
+        );
+
+        // A message-less failure falls back to the debug code as its detail.
+        let silent = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(0x5), // SQLITE_BUSY
+            None,
+        );
+        match store_error_from_sql(&silent) {
+            CatalogError::StoreUnavailable { detail } => {
+                assert!(detail.contains("DatabaseBusy"), "{detail}");
+            }
+            other => panic!("unexpected error {other:?}"),
+        }
+
+        let busy = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(0x5), // SQLITE_BUSY
+            Some("database is locked".to_owned()),
+        );
+        assert_eq!(
+            store_error_from_sql(&busy),
+            CatalogError::StoreUnavailable {
+                detail: "database is locked".to_owned()
+            }
+        );
+
+        // Anything that is not a SQLite failure is a store failure too, with
+        // the error text as its detail.
+        let query = rusqlite::Error::QueryReturnedNoRows;
+        assert_eq!(
+            store_error_from_sql(&query),
+            CatalogError::StoreUnavailable {
+                detail: query.to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn relation_strings_are_the_wire_forms() {
+        assert_eq!(OverlapRelation::Contains.as_str(), "contains");
+        assert_eq!(OverlapRelation::ContainedBy.as_str(), "contained_by");
+    }
 }

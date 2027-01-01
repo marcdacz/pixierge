@@ -6,6 +6,7 @@ import {
   mkdtemp,
   copyFile,
   readFile,
+  readdir,
   realpath,
   rm,
   stat,
@@ -87,6 +88,7 @@ let app;
 let appExit;
 let browser;
 let profile2;
+let profile3;
 
 async function launch(selectedFolder, profileDirectory = profile) {
   const port = await reservePort();
@@ -592,6 +594,99 @@ try {
   console.log(
     "PASS: Scoped search, wildcard, exact ID reveal, Back to search and missing photos on native host",
   );
+
+  // PX-18-T01 AC03: catalog rebuild and recovery flow scenario.
+  profile3 = await mkdtemp(
+    join(await realpath(tmpdir()), "pixierge-e2e-recovery-"),
+  );
+  const recoveryStore = join(profile3, "data", "catalog.sqlite3");
+
+  // Launch with empty profile3 to establish initial store
+  await launch(undefined, profile3);
+  await (await browser.$("button=Add your first folder")).waitForDisplayed();
+  await stop();
+
+  // Verify store exists before corrupting
+  assert.ok(
+    (await stat(recoveryStore)).size > 0,
+    "initial catalog.sqlite3 was created",
+  );
+
+  // Remove sidecars and corrupt the store
+  await rm(recoveryStore + "-wal", { force: true });
+  await rm(recoveryStore + "-shm", { force: true });
+  const corruptBytes = Buffer.from("not a sqlite database\n");
+  await writeFile(recoveryStore, corruptBytes);
+  console.log("Corrupted catalog store");
+
+  // Relaunch to trigger recovery state
+  await launch(undefined, profile3);
+  await (await browser.$("h2=The library store is damaged")).waitForDisplayed();
+  await screenshot("catalog-recovery");
+  console.log("PASS: Recovery state detected and captured");
+
+  // Click rebuild button and wait for empty library state
+  await click("button=Start a new library", "Rebuilding catalog");
+  await (await browser.$("button=Add your first folder")).waitForDisplayed();
+  await delay(1000);
+
+  // Verify no error panel remains
+  const errorPanel = await browser.execute(() =>
+    document.querySelector(".state-panel[role='alert']"),
+  );
+  assert.equal(errorPanel, null, "recovery error panel cleared after rebuild");
+  console.log("PASS: Catalog rebuild completed, library is usable");
+
+  // Verify on-disk recovery
+  const entries = await readdir(join(profile3, "data"));
+  const backupFile = entries.find(
+    (name) => name.startsWith("catalog.corrupt-") && name.endsWith(".sqlite3"),
+  );
+  assert.ok(backupFile, "corrupt backup file was created");
+
+  const backupPath = join(profile3, "data", backupFile);
+  const backupContent = await readFile(backupPath);
+  assert.deepEqual(
+    backupContent,
+    corruptBytes,
+    "backup preserves exact corrupt bytes",
+  );
+
+  const freshStore = await stat(recoveryStore);
+  assert.ok(freshStore.size > 0, "new catalog.sqlite3 exists and is non-empty");
+
+  const quickCheck = spawnSync(
+    "sqlite3",
+    [recoveryStore, "PRAGMA quick_check(1);"],
+    {
+      encoding: "utf8",
+    },
+  );
+  assert.equal(
+    quickCheck.status,
+    0,
+    quickCheck.stderr || "new store passes PRAGMA quick_check",
+  );
+  assert.ok(
+    quickCheck.stdout.includes("ok"),
+    "quick_check returns ok for new store",
+  );
+  console.log("PASS: Corrupt store preserved and fresh valid store created");
+
+  // Relaunch once more to confirm clean startup
+  await stop();
+  await launch(undefined, profile3);
+  await (await browser.$("button=Add your first folder")).waitForDisplayed();
+  const recoveryHeading = await browser.execute(() =>
+    Array.from(document.querySelectorAll("h2")).find(
+      (h) => h.textContent?.trim() === "The library store is damaged",
+    ),
+  );
+  assert.ok(
+    recoveryHeading === null || recoveryHeading === undefined,
+    "no recovery heading after clean relaunch",
+  );
+  console.log("PASS: Clean startup after catalog rebuild");
 } catch (error) {
   if (browser) {
     const screen = await browser
@@ -606,5 +701,6 @@ try {
   } finally {
     await rm(profile, { recursive: true, force: true });
     if (profile2) await rm(profile2, { recursive: true, force: true });
+    if (profile3) await rm(profile3, { recursive: true, force: true });
   }
 }
