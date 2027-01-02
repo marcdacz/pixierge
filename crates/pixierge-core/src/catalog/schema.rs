@@ -1,4 +1,4 @@
-//! Schema v1 as approved in PX-02-S01, and the ordered migration machinery.
+//! Schema v1 and the ordered migration machinery.
 //!
 //! A migration step is one transaction: its SQL and the `user_version` bump
 //! commit together or not at all. Absent → v1 uses the same path, so a failed

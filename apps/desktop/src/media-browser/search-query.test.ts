@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isSearchActiveInput, parseSearchQuery } from "./search-query";
 import { fitTrailSegments } from "./components/result-breadcrumbs";
 
-// PX-03-T03: one quoted folder: clause is split out from filename text; the
+// One quoted folder clause is split out from filename text; the
 // resulting fields are the approved search_items inputs.
 describe("search query parsing", () => {
   it("parseSearchQuery_PlainTextQuery_ReturnsFilenameTextWithNoFolderPattern", () => {

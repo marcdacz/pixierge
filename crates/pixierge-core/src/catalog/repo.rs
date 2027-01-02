@@ -869,7 +869,7 @@ pub fn list_folders(
 }
 
 /// One bounded page of items in a folder. `pixelWidth`/`pixelHeight` are
-/// absent in PX-02; no path, bytes or thumbnail crosses this boundary.
+/// absent; no path, bytes or thumbnail crosses this boundary.
 pub fn list_items(
     conn: &Connection,
     folder_uuid: &str,

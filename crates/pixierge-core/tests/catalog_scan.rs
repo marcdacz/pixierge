@@ -1,4 +1,4 @@
-//! PX-02-T02 integration tests: a real scan over synthetic fixtures.
+//! Integration tests for a real scan over synthetic fixtures.
 //!
 //! Every fixture is created under a fresh temporary directory and removed on
 //! drop. No real user data and no application data directory is touched.
@@ -284,7 +284,7 @@ fn create_deep(root: &Path, depth: usize) -> PathBuf {
     root.join("Deep")
 }
 
-// ------------------------------------------------------------------ AC01 ---
+// ------------------------------------------------------------------ ---
 
 #[test]
 fn scan_source_nested_tree_with_duplicate_names_preserves_parentage() {
@@ -421,7 +421,7 @@ fn scan_source_rescan_after_changes_keeps_item_identities() {
     drop(connection);
 
     // Add one image and remove one: rows are upserted by (folder, name) and
-    // nothing is duplicated, while missing rows are never deleted (PX-05).
+    // nothing is duplicated, while missing rows are never deleted.
     std::fs::write(pictures.join("extra.png"), b"x").unwrap();
     std::fs::remove_file(pictures.join("Café").join("café.jpg")).unwrap();
     let (second, _) = scan(&service, &source, None);
@@ -485,7 +485,7 @@ fn scan_source_uppercase_and_raw_extensions_index_under_lowercased_extension() {
     assert_eq!(extensions, vec!["cr3", "heic", "jpg", "nef"]);
 }
 
-// ------------------------------------------------------------------ AC02 ---
+// ------------------------------------------------------------------ ---
 
 #[test]
 fn scan_source_unsupported_extensions_counted_but_never_stored() {
@@ -778,7 +778,7 @@ fn scan_source_descendant_moved_outside_root_fails_source_unavailable() {
     );
 }
 
-// ------------------------------------------------------------------ AC03 ---
+// ------------------------------------------------------------------ ---
 
 #[test]
 fn scan_source_batched_scan_reports_distinct_progress_phases() {
@@ -886,7 +886,7 @@ fn scan_source_payloads_never_carry_names_paths_or_file_bytes() {
     }
 }
 
-// ------------------------------------------------------------------ AC04 ---
+// ------------------------------------------------------------------ ---
 
 #[test]
 fn cancel_scan_before_commit_leaves_no_rows() {
@@ -1205,7 +1205,7 @@ fn scan_source_subtree_id_limits_walk_to_one_branch() {
         .any(|(name, path, _, _)| name == "one.jpg" && path.is_empty()));
 }
 
-// ------------------------------------------------------------------ AC05 ---
+// ------------------------------------------------------------------ ---
 
 #[test]
 fn scan_source_bulk_and_deep_sources_stay_within_configured_bounds() {

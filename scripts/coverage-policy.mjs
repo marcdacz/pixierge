@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Coverage policy gate for PX-18-T01.
+ * Coverage policy gate.
  * Validates production code coverage against approved floors and exception rules.
  */
 

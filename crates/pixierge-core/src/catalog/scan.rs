@@ -33,17 +33,17 @@ use super::new_id;
 use super::payload::{ScanDiagnostics, ScanWatermarks};
 use super::timefmt;
 
-/// The 22 extensions PX-02 indexes, matched case-insensitively on the final
-/// dot segment only.
+/// The 22 indexed extensions, matched case-insensitively on the final dot
+/// segment only.
 pub const INDEXED_EXTENSIONS: [&str; 22] = [
     "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tif", "tiff", "bmp", "dng",
     "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2", "rwl", "srw", "pef",
 ];
 
 /// The indexed formats the renderer can display from their own bytes. The
-/// remaining 11 indexed extensions are RAW: they are metadata-only until
-/// PX-04 supplies a derivative, so a preview request for one is refused before
-/// any byte is read.
+/// remaining 11 indexed extensions are RAW metadata-only formats until a
+/// derivative is available, so a preview request for one is refused before any
+/// byte is read.
 pub const PREVIEW_EXTENSIONS: [&str; 11] = [
     "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tif", "tiff", "bmp",
 ];

@@ -1,7 +1,7 @@
 mod support;
 
-// PX-02-T01-AC01: identities and relationships survive close/reopen; equal
-// filenames in different folders stay distinct; two roots stay independent.
+// Identities and relationships survive close/reopen; equal filenames in
+// different folders stay distinct; two roots stay independent.
 
 use pixierge_core::catalog::CatalogService;
 use rusqlite::Connection;

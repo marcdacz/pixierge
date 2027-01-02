@@ -44,6 +44,11 @@ Every implementation task, backend or frontend, must satisfy all of the followin
 - Use semantic HTML/native controls, labels, visible focus, keyboard access, adequate contrast and usable hit targets. Review hierarchy, responsiveness and state coverage before handoff.
 - Specify default, hover, pressed, disabled and loading button states. Provide immediate interaction feedback and visible recovery from failed updates. Prefer popovers for contextual controls, modals for blocking decisions and toasts for asynchronous feedback.
 
+## Test conventions
+- Name tests: unit `[MethodName]_[Scenario]_[ExpectedResult]`; integration `[Command]_[Scenario]_[ExpectedOutcome]`; E2E `[Action]_[Target]_[Outcome]`; performance `[TestType]_[ServiceOrJourney]_[TrafficShape]`. TypeScript test titles use PascalCase segments separated by underscores; Rust identifiers use snake_case.
+- Keep unit tests beside source in `apps/desktop/src` and `packages/ui/src`; Playwright specs, fixtures and baselines under `apps/desktop/tests/e2e/`; performance under `apps/desktop/tests/performance/`; native desktop tests under `apps/desktop/tests/native/`; Rust unit tests inline in `#[cfg(test)]` modules and integration tests under `crates/pixierge-core/tests/`.
+- Do not put private ticket IDs, acceptance-criterion numbers or planning decision IDs in code comments; describe behavior directly.
+
 ## Project checks
 - Run `npm run check:rust` and `npm run format:rust:check` for the current Rust workspace foundation.
 - Use npm workspaces for JavaScript packages and Cargo workspaces for Rust crates. Commit both lockfiles.

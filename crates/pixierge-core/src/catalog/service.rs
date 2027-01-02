@@ -1,5 +1,4 @@
-//! The catalog command handlers, matching the approved PX-02 contracts plus the
-//! approved PX-03-T01 engine search contract.
+//! Catalog command handlers, including the engine search contract.
 //!
 //! This module is engine-side on purpose: the private diagnostic harness and
 //! the future host both call these functions. It knows nothing about Tauri and
@@ -212,7 +211,7 @@ impl CatalogService {
         })
     }
 
-    /// Register one top-level folder. Harness-only path in PX-02.
+    /// Register one top-level folder. Harness-only registration path.
     ///
     /// A directory that now occupies a registered path with a different
     /// identity is never adopted silently: the first attempt reports

@@ -1,8 +1,7 @@
 mod support;
 
-// PX-02-T01-AC03: repeated registration is idempotent, overlapping roots are
-// rejected in both directions with a typed conflict, and transactions are
-// enforceable and atomic.
+// Repeated registration is idempotent, overlapping roots are rejected in both
+// directions with a typed conflict, and transactions are enforceable and atomic.
 
 use pixierge_core::catalog::{CatalogService, CatalogStore};
 use rusqlite::Connection;

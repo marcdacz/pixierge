@@ -1,5 +1,5 @@
 //! Durable local catalog: schema lifecycle, identity, repository and the six
-//! read/write command contracts approved in PX-02-S01.
+//! read/write command contracts.
 //!
 //! The module is macOS-only today because registration reuses
 //! [`crate::scoped_source::ScopedSource`] for root validation. It holds no UI,

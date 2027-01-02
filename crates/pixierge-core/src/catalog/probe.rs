@@ -137,7 +137,7 @@ fn classify_error(error: std::io::Error) -> Probe {
 /// The availability value for a probe against a recorded identity.
 ///
 /// A directory that now occupies the path with a different device/inode is the
-/// recorded root replaced (D-3): its stored rows are not current, so it is
+/// recorded root replaced: its stored rows are not current, so it is
 /// reported as `missing` here and `rootIdentity: "replaced"` by
 /// `ensure_source`. A root whose spelling now crosses a symlink is also
 /// reported `missing`: the recorded directory is no longer reachable at that
