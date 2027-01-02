@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_form_folds_each_segment_and_keeps_stars() {
+    fn pattern_canonical_form_folds_each_segment_and_keeps_stars() {
         assert_eq!(folded("Alp*"), "alp*");
         assert_eq!(folded("Alpine/20*"), "alpine/20*");
         assert_eq!(folded("Café"), "café");
@@ -101,7 +101,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_patterns_are_rejected() {
+    fn pattern_validate_invalid_and_oversized_input_is_rejected() {
         for raw in [
             "",
             "/Alpine",
@@ -123,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn matching_is_segment_scoped_and_anchored() {
+    fn pattern_matches_is_segment_scoped_and_anchored() {
         assert!(matches("alp", "alp*"));
         assert!(matches("alpine", "alp*"));
         assert!(matches("alpine/2024", "alpine/20*"));
@@ -146,13 +146,13 @@ mod tests {
     }
 
     #[test]
-    fn the_source_root_never_matches() {
+    fn pattern_matches_empty_source_root_never_matches() {
         assert!(!matches("", "*"));
         assert!(!matches("", "pictures"));
     }
 
     #[test]
-    fn stars_within_a_segment_match_zero_or_more_characters() {
+    fn pattern_matches_stars_within_a_segment_match_zero_or_more_characters() {
         assert!(matches("2024", "20*"));
         assert!(matches("2024", "*24"));
         assert!(matches("2024", "*02*"));
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn spaces_and_literal_characters_are_not_special() {
+    fn pattern_matches_spaces_and_literal_characters_are_not_special() {
         assert!(matches("a b", "a b"));
         assert!(matches("a b", "a *"));
         assert!(!matches("a  b", "a b"));

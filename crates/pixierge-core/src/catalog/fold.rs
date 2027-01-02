@@ -32,14 +32,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn folds_case_and_composition() {
+    fn fold_case_and_composition_produces_nfc_lowercase() {
         assert_eq!(fold("Café"), "café");
         assert_eq!(fold("Cafe\u{301}"), "café");
         assert_eq!(fold("PHOTO.JPG"), "photo.jpg");
     }
 
     #[test]
-    fn containment_is_segment_aware() {
+    fn contains_for_nested_and_sibling_paths_is_segment_aware() {
         assert!(contains("/users/marc/pictures", "/users/marc/pictures"));
         assert!(contains("/users/marc/pictures", "/users/marc/pictures/sub"));
         assert!(!contains("/users/marc/pictures", "/users/marc/pictures2"));

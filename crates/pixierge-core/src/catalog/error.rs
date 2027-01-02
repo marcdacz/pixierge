@@ -246,7 +246,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overlap_is_the_only_error_with_a_conflict_object() {
+    fn error_overlap_is_the_only_variant_with_a_conflict_object() {
         let overlap = CatalogError::SourceOverlaps {
             source_id: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60".to_owned(),
             display_name: "Pictures".to_owned(),
@@ -271,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn every_variant_carries_its_approved_code_message_and_retryability() {
+    fn error_every_variant_carries_approved_code_message_and_retryability() {
         let cases: &[(CatalogError, &str, &str, bool)] = &[
             (
                 CatalogError::InvalidRequest,
@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn detail_and_special_fields_exist_only_where_the_contract_defines_them() {
+    fn error_special_fields_exist_only_where_the_contract_defines_them() {
         let unavailable = CatalogError::StoreUnavailable {
             detail: "startup detail".to_owned(),
         };
@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn display_is_the_envelope_shape_with_an_optional_parenthesised_detail() {
+    fn error_display_renders_code_message_with_optional_parenthesised_detail() {
         assert_eq!(
             CatalogError::InvalidRequest.to_string(),
             "INVALID_REQUEST: The request is invalid."
@@ -436,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn envelopes_carry_exactly_the_fields_the_contract_defines() {
+    fn error_envelope_carries_exactly_the_contract_defined_fields() {
         let overlap = serde_json::to_value(
             CatalogError::SourceOverlaps {
                 source_id: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60".to_owned(),
@@ -475,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_failures_map_onto_the_three_store_codes() {
+    fn error_sqlite_failures_map_onto_the_three_store_codes() {
         let not_a_database = rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(26), // SQLITE_NOTADB
             Some("file is not a database".to_owned()),
@@ -533,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn relation_strings_are_the_wire_forms() {
+    fn error_relation_as_str_returns_the_wire_forms() {
         assert_eq!(OverlapRelation::Contains.as_str(), "contains");
         assert_eq!(OverlapRelation::ContainedBy.as_str(), "contained_by");
     }
