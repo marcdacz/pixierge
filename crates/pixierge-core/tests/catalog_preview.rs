@@ -1,8 +1,8 @@
 mod support;
 
-// PX-02-T04-AC03 and decision D-7: the renderer's only filesystem read names
-// one indexed item, refuses RAW and oversized files before touching the disk,
-// and returns bytes with no path, name or metadata.
+// The renderer's only filesystem read names one indexed item, refuses RAW and
+// oversized files before touching the disk, and returns bytes with no path,
+// name or metadata.
 
 use pixierge_core::catalog::CatalogService;
 use serde_json::json;

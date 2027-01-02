@@ -1,8 +1,8 @@
 mod support;
 
-// PX-02-T01-AC04: payloads carry durable UUIDs rather than rowids or persisted
-// `File`/blob data, reads are bounded, and an unavailable source is
-// distinguishable from an empty one.
+// Payloads carry durable UUIDs rather than rowids or persisted `File`/blob data,
+// reads are bounded, and an unavailable source is distinguishable from an empty
+// one.
 
 use base64::Engine;
 use pixierge_core::catalog::CatalogService;

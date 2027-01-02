@@ -1,4 +1,4 @@
-//! Host-side bridge logic for the approved PX-02-T04 production contract.
+//! Host-side bridge logic for the production contract.
 //!
 //! Everything that can be decided without Tauri lives here so it is exercised
 //! by ordinary tests: the typed rejection envelope, the one-picker guard, the

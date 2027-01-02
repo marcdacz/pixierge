@@ -1,4 +1,4 @@
-//! PX-03-T01 performance gate.
+//! Search performance gate.
 //!
 //! Measures the shipped search statements (`repo::SCOPE_SQL`, `SEARCH_COUNT_SQL`,
 //! `SEARCH_ANCHOR_SQL`, `SEARCH_PAGE_SQL`, `SEARCH_TRAILS_SQL`) through the
@@ -446,7 +446,7 @@ fn benchmark_search_50k_item_catalog_warm_paged_queries() {
         .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
         .unwrap();
 
-    println!("\nPX-03-T01 search performance gate");
+    println!("\nSearch performance gate");
     println!(
         "machine:      {} / macOS {} / {}",
         sysctl("machdep.cpu.brand_string"),
@@ -692,7 +692,7 @@ fn benchmark_search_50k_item_catalog_warm_paged_queries() {
 
     if !failures.is_empty() {
         panic!(
-            "PX-03-T01 performance gate failed; stop and report without changing indexes or semantics:\n  {}",
+            "Search performance gate failed; stop and report without changing indexes or semantics:\n  {}",
             failures.join("\n  ")
         );
     }

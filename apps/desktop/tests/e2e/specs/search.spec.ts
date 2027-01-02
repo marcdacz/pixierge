@@ -3,12 +3,12 @@ import { checkAccessibility } from "../support/accessibility";
 
 async function checkA11y(page: Page) {
   // Park the pointer away from folder-tile hover surfaces (pre-existing token
-  // contrast issue recorded by PX-03-T02).
+  // contrast issue).
   await page.mouse.move(0, 0);
   await checkAccessibility(page);
 }
 
-// PX-03-T03 browser checks: the real production bridge, session hook and UI
+// Browser checks: the real production bridge, session hook and UI
 // run unchanged; only the host IPC boundary is stubbed with the approved
 // search_items shape, folder trails and revision-safe cursors.
 

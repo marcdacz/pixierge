@@ -1387,7 +1387,7 @@ test("OpenMixedFolder_DirectChildTiles_AppearAboveOwnPhotos", async ({
   ).toBeVisible();
   // Park the pointer outside the tiles first: the tile count text is
   // --content-subtle, which axe reports at 4.39:1 against the hover surface
-  // (a pre-existing token issue outside PX-03-T02). Without this the check
+  // (a pre-existing token issue). Without this the check
   // depends on whichever tile the previous click left the pointer over.
   await page.mouse.move(0, 0);
   await checkAccessibility(page);
@@ -1434,7 +1434,7 @@ test("AddFolder_UnfinalisedScan_ReportsRunNotSaved", async ({ page }) => {
   await checkAccessibility(page);
 });
 
-// PX-03-T02: real folder navigation at catalog scale.
+// Real folder navigation at catalog scale.
 
 const DEEP_BEST = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d7108";
 const DEEP_SERIES = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d72001";

@@ -1,4 +1,4 @@
-// Production renderer bridge for the approved PX-02-T04 contract.
+// Production renderer bridge for the catalog contract.
 //
 // The renderer names items and libraries by id only: no path, File, directory
 // handle or asset URL crosses this boundary in either direction. The transport

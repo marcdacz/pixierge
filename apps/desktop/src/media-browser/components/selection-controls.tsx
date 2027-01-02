@@ -60,7 +60,7 @@ export function SelectionActions({
   onAction: (action: SessionAction) => void;
   onInvert: () => void;
   onClear: () => void;
-  /** Durable mode disables file actions until PX-06/PX-07 exist. */
+  /** Durable mode disables file actions until file operations are available. */
   disabled?: boolean;
   note?: string;
 }) {

@@ -156,7 +156,7 @@ export function useBrowserSession(
     focusSelectionControl();
   }
   async function performAction(target: string) {
-    // Durable mode has no file actions until PX-06/PX-07.
+    // Durable mode has no file actions yet.
     if (catalog) return;
     if (!action || !selection.count || actionController.current) return;
     setActionBusy(true);

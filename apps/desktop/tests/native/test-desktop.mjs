@@ -302,7 +302,7 @@ try {
   );
   assert.ok((await stat(join(profile, "data", "catalog.sqlite3"))).size > 0);
   await capture("preview");
-  console.log("PASS: Import, nested folders, and red image preview");
+  console.log("PASS: ImportFolder_NestedLibrary_ImportsAndPreviews");
   if (watch) await delay(3_000);
   await stop();
 
@@ -317,15 +317,13 @@ try {
     "Returning to the populated folder",
   );
   await (await browser.$(openImage)).waitForDisplayed();
-  console.log(
-    "PASS: Relaunch restored the library and empty-folder navigation",
-  );
+  console.log("PASS: RelaunchApp_RestoredLibrary_ShowsEmptyFolderNavigation");
   if (watch) await delay(3_000);
 
   await compareSnapshots(artifactDirectory);
   await stop();
 
-  // PX-03-T03 scoped search smoke on a second isolated profile/fixture so the
+  // Scoped search smoke on a second isolated profile/fixture so the
   // existing screenshot baselines and their fixture stay untouched.
   profile2 = await mkdtemp(
     join(await realpath(tmpdir()), "pixierge-e2e-search-"),
@@ -621,10 +619,10 @@ try {
   );
   await screenshot("search-missing-destination");
   console.log(
-    "PASS: Scoped search, wildcard, exact ID reveal, Back to search and missing photos on native host",
+    "PASS: SearchScopedLibrary_NativeHost_FindsRevealsRestoresAndReportsMissingPhotos",
   );
 
-  // PX-18-T01 AC03: catalog rebuild and recovery flow scenario.
+  // Catalog rebuild and recovery flow scenario.
   profile3 = await mkdtemp(
     join(await realpath(tmpdir()), "pixierge-e2e-recovery-"),
   );
@@ -652,7 +650,7 @@ try {
   await launch(undefined, profile3);
   await (await browser.$("h2=The library store is damaged")).waitForDisplayed();
   await screenshot("catalog-recovery");
-  console.log("PASS: Recovery state detected and captured");
+  console.log("PASS: DetectCorruptedCatalog_RecoveryState_IsCaptured");
 
   // Click rebuild button and wait for empty library state
   await click("button=Start a new library", "Rebuilding catalog");
@@ -664,7 +662,9 @@ try {
     document.querySelector(".state-panel[role='alert']"),
   );
   assert.equal(errorPanel, null, "recovery error panel cleared after rebuild");
-  console.log("PASS: Catalog rebuild completed, library is usable");
+  console.log(
+    "PASS: RebuildCatalog_CorruptStore_CompletesAndLibraryBecomesUsable",
+  );
 
   // Verify on-disk recovery
   const entries = await readdir(join(profile3, "data"));
@@ -700,7 +700,9 @@ try {
     quickCheck.stdout.includes("ok"),
     "quick_check returns ok for new store",
   );
-  console.log("PASS: Corrupt store preserved and fresh valid store created");
+  console.log(
+    "PASS: PreserveCorruptStore_Rebuild_KeepsBackupAndCreatesValidStore",
+  );
 
   // Relaunch once more to confirm clean startup
   await stop();
@@ -715,7 +717,7 @@ try {
     recoveryHeading === null || recoveryHeading === undefined,
     "no recovery heading after clean relaunch",
   );
-  console.log("PASS: Clean startup after catalog rebuild");
+  console.log("PASS: LaunchApp_AfterRebuild_StartsCleanly");
 } catch (error) {
   if (browser) {
     const screen = await browser

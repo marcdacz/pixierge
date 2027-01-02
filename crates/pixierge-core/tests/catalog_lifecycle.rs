@@ -1,8 +1,8 @@
 mod support;
 
-// PX-02-T01-AC02: a fresh store, the approved schema, corruption and
-// unsupported-version handling, and a v1 → v2 migration-step harness on a
-// copy. Nothing is ever reset silently.
+// Fresh-store creation, schema handling, corruption and unsupported-version
+// behavior, and a v1 → v2 migration-step harness on a copy. Nothing is ever
+// reset silently.
 
 use pixierge_core::catalog::schema::{self, Migration};
 use pixierge_core::catalog::{CatalogService, CatalogStore, StoreState};

@@ -1,16 +1,11 @@
 mod support;
 
-// PX-03-T01 — engine search contract.
+// Engine search contract.
 //
-// AC01: hierarchy and counts over the scan fixture, duplicate folder names kept
-//       distinct by id (browse behaviour, no production change).
-// AC02: filename text and folder patterns follow the approved subtree, Unicode
-//       and matching rules.
-// AC03: deterministic ordering with a stable tie-breaker; pages cover every
-//       match once; an exact first-page total.
-// AC04: typed outcomes for invalid folders, filters, cursors and revisions;
-//       bounded responses and working sets.
-// AC05: one complete, revision-consistent trail per distinct result folder.
+// Covers hierarchy and counts over the scan fixture, duplicate folder names kept
+// distinct by id, filename text and folder patterns over the subtree, Unicode
+// and matching rules, deterministic ordering and complete paging, typed error
+// outcomes, bounded responses, and one complete trail per result folder.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -279,8 +274,7 @@ fn collect_ids(
     (ids, total, pages)
 }
 
-// ---------------------------------------------------------------- AC01
-
+// ----------------------------------------------------------------
 fn folders_page(service: &CatalogService, source: &str, parent: Option<&str>) -> Value {
     serde_json::to_value(
         service
@@ -443,8 +437,7 @@ fn scan_source_deep_tree_with_duplicate_folder_names_keeps_counts_and_distinct_i
     );
 }
 
-// ---------------------------------------------------------------- AC02
-
+// ----------------------------------------------------------------
 #[test]
 fn search_items_filename_text_is_a_folded_literal_substring() {
     let fixture = fixture();
@@ -655,8 +648,7 @@ fn search_items_folder_patterns_match_whole_source_relative_paths() {
     assert_eq!(empty["nextCursor"], Value::Null);
 }
 
-// ---------------------------------------------------------------- AC03
-
+// ----------------------------------------------------------------
 #[test]
 fn search_items_pages_cover_every_match_once_in_a_stable_order() {
     let temp = TempDir::new("search-paging");
@@ -831,8 +823,7 @@ fn search_items_pages_cover_every_match_once_in_a_stable_order() {
     assert_eq!(defaulted["nextCursor"], Value::Null);
 }
 
-// ---------------------------------------------------------------- AC04
-
+// ----------------------------------------------------------------
 #[test]
 fn search_items_invalid_folder_filter_limit_and_cursor_are_typed() {
     let fixture = fixture();
@@ -1327,8 +1318,7 @@ fn search_items_responses_are_bounded_and_trails_cover_only_page_folders() {
     assert!(pattern_page["nextCursor"].is_string());
 }
 
-// ---------------------------------------------------------------- AC05
-
+// ----------------------------------------------------------------
 #[test]
 fn search_items_each_page_supplies_one_complete_trail_per_result_folder() {
     let fixture = fixture();
@@ -1401,7 +1391,7 @@ fn search_items_each_page_supplies_one_complete_trail_per_result_folder() {
     assert!(cafe_page["folderTrails"].as_object().unwrap().is_empty());
 }
 
-// ---------------------------------------------------------------- D-10 / store
+// ---------------------------------------------------------------- store
 
 /// The schema's `folders.parent_id` foreign key is single-column, so it permits
 /// a parent in another source. The trail walk must not follow that link and

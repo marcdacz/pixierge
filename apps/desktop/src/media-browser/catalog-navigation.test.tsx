@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MediaBrowserSession } from "./browser";
 
-// PX-03-T02: the shipped durable-library session driven through the real
+// The shipped durable-library session driven through the real
 // bridge, with the host stubbed at the IPC boundary only. Folders are named by
 // catalog id everywhere; names repeat across branches and levels are paged.
 

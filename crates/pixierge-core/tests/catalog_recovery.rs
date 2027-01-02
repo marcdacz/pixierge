@@ -1,5 +1,5 @@
-//! PX-02-T03 integration tests: interrupted-import recovery, unavailable
-//! sources, and explicit confirmation before a replaced root is adopted.
+//! Interrupted-import recovery, unavailable sources, and explicit confirmation
+//! before a replaced root is adopted.
 //!
 //! The crash case runs a real scan in a child process and kills it with
 //! `SIGKILL`, so the store is left exactly as an interrupted import leaves it:
@@ -252,7 +252,7 @@ fn ensure_source_same_directory_needs_no_confirmation() {
     );
 }
 
-// --------------------------------------- explicit confirmation (AC03) -------
+// --------------------------------------- explicit confirmation -------
 
 #[test]
 fn ensure_source_replaced_root_requires_confirmation_and_changes_nothing() {
@@ -501,7 +501,7 @@ fn ensure_source_malformed_replacement_token_returns_invalid_request() {
     }
 }
 
-// --------------------------------------- unavailable source (AC02) ----------
+// --------------------------------------- unavailable source ----------
 
 #[test]
 fn scan_source_unavailable_source_returns_source_unavailable_and_keeps_rows() {
@@ -595,7 +595,7 @@ fn scan_source_unavailable_source_returns_source_unavailable_and_keeps_rows() {
     );
 }
 
-// --------------------------- adoption versus a live scan (AC04) -------------
+// --------------------------- adoption versus a live scan -------------
 
 /// The old run is paused with its first batch assembled and not yet written,
 /// and the owner confirms the replacement before that batch is committed. The
@@ -680,7 +680,7 @@ fn begin_scan_replacement_adopted_mid_scan_retires_the_paused_run() {
     );
 }
 
-// ------------------------- candidate substitution (AC03) --------------------
+// ------------------------- candidate substitution --------------------
 
 /// A → B → A: a token issued for candidate A must die when a probe observes
 /// candidate B, even when A is moved back with its identity preserved.
@@ -865,7 +865,7 @@ fn ensure_source_consumed_token_cannot_adopt_after_intervening_confirmation() {
     assert_eq!(confirmed.root_identity, "replaced");
 }
 
-// ------------------------- denied access (AC02) -----------------------------
+// ------------------------- denied access -----------------------------
 
 struct RestorePermissions(PathBuf);
 
@@ -955,7 +955,7 @@ fn scan_source_revoked_directory_returns_access_denied_and_keeps_rows() {
     assert_eq!(snapshot_of(&temp, &source).items, before.items);
 }
 
-// ------------------------- fold collisions (AC03) ---------------------------
+// ------------------------- fold collisions ---------------------------
 
 #[test]
 fn ensure_source_case_variant_siblings_are_not_replacement_candidates() {
@@ -1030,7 +1030,7 @@ fn ensure_source_case_variant_siblings_are_not_replacement_candidates() {
     assert_eq!(snapshot_of(&temp, &source).items, before.items);
 }
 
-// ---------------------------------- real interrupted import (AC01/AC04) -----
+// ---------------------------------- real interrupted import -----
 
 const CHILD_ENV: &str = "PX_T03_CHILD_SCAN";
 
