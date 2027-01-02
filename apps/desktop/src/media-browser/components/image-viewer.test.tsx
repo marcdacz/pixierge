@@ -14,7 +14,7 @@ const photo: MediaItem = {
   height: 600,
 };
 
-it("focuses the close control, wraps Tab, and respects keyboard navigation bounds", () => {
+it("ImageViewer_FocusedCloseControlHandlesKeyboardNavigation_WrapsTabAndRespectsBounds", () => {
   const onNavigate = vi.fn();
   const onClose = vi.fn();
   render(
@@ -44,7 +44,7 @@ it("focuses the close control, wraps Tab, and respects keyboard navigation bound
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("explains a failed durable preview and releases each lease when retrying or closing", async () => {
+it("ImageViewer_FailedDurablePreviewRetryAndClose_ReleasesLeaseAndExplainsError", async () => {
   const firstRelease = vi.fn();
   const retryRelease = vi.fn();
   const loadFull = vi
@@ -81,7 +81,7 @@ it("explains a failed durable preview and releases each lease when retrying or c
   expect(retryRelease).toHaveBeenCalledOnce();
 });
 
-it("resets zoom with keyboard shortcuts and Fit button", () => {
+it("ImageViewer_ZoomResetViaShortcutsAndFitButton_ReturnsToFullView", () => {
   render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -111,7 +111,7 @@ it("resets zoom with keyboard shortcuts and Fit button", () => {
   expect(screen.getByText("100%")).toBeDefined();
 });
 
-it("settles an old preview lease after navigating away from a loading item", async () => {
+it("ImageViewer_NavigateAwayFromLoadingItem_OldLeaseSettledAndNewImageLoaded", async () => {
   const oldRelease = vi.fn();
   const newRelease = vi.fn();
   let rejectOld: (error: unknown) => void = () => {};
@@ -164,7 +164,7 @@ it("settles an old preview lease after navigating away from a loading item", asy
   expect(screen.queryByText("Image unavailable")).toBeNull();
 });
 
-it("shows a library error when no loadFull is provided", () => {
+it("ImageViewer_MissingLoadFull_ShowsLibraryUnavailableMessage", () => {
   render(
     <ImageViewer
       items={[photo]}
@@ -180,7 +180,7 @@ it("shows a library error when no loadFull is provided", () => {
   ).toBeDefined();
 });
 
-it("clamps zoom between 1x and 4x with keyboard and buttons", () => {
+it("ImageViewer_ZoomClampWithKeyboardAndButtons_StaysWithinBounds", () => {
   render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -224,7 +224,7 @@ it("clamps zoom between 1x and 4x with keyboard and buttons", () => {
   expect(output?.textContent?.trim()).toBe("100%");
 });
 
-it("handles image error events and shows decode failure", async () => {
+it("ImageViewer_ImageErrorEvent_ShowsDecodeFailurePanel", async () => {
   render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -247,7 +247,7 @@ it("handles image error events and shows decode failure", async () => {
   ).toBeDefined();
 });
 
-it("shows navigation bounds and enables/disables buttons correctly", () => {
+it("ImageViewer_NavigationButtonsAtEndpoints_DisablesBoundButtons", () => {
   const onNavigate = vi.fn();
   const { rerender } = render(
     <ImageViewer
@@ -298,7 +298,7 @@ it("shows navigation bounds and enables/disables buttons correctly", () => {
   expect(nextAtEnd.disabled).toBe(true);
 });
 
-it("explains preview failure with different error codes", async () => {
+it("ImageViewer_PreviewFailureErrorCodes_ShowsMappedErrorMessage", async () => {
   const testCases = [
     {
       code: "PREVIEW_UNSUPPORTED",
@@ -348,7 +348,7 @@ it("explains preview failure with different error codes", async () => {
   }
 });
 
-it("handles ctrl/meta+wheel zoom with clamping and pan reset", () => {
+it("ImageViewer_CtrlOrMetaWheelZoom_ClampsZoomLevel", () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -445,7 +445,7 @@ it("handles ctrl/meta+wheel zoom with clamping and pan reset", () => {
   expect(output?.textContent?.trim()).toBe("100%");
 });
 
-it("toggles zoom between 1x and 2x with double-click", () => {
+it("ImageViewer_DoubleClickZoomToggle_SwitchesBetweenFullAndDoubleZoom", () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -471,7 +471,7 @@ it("toggles zoom between 1x and 2x with double-click", () => {
   expect(output?.textContent?.trim()).toBe("100%");
 });
 
-it("pans with pointer drag only when zoomed", () => {
+it("ImageViewer_PointerDragWhenZoomed_PansStageOnMove", () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -517,7 +517,7 @@ it("pans with pointer drag only when zoomed", () => {
   expect(img.style.transform).toBe("translate3d(20px,15px,0) scale(1.25)");
 });
 
-it("shows loading status then loads image on load event", () => {
+it("ImageViewer_LoadingStateThenLoadEvent_RevealsImageOnLoad", () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -538,7 +538,7 @@ it("shows loading status then loads image on load event", () => {
   expect(img.style.opacity).toBe("1");
 });
 
-it("shows Try again button for failed full item", async () => {
+it("ImageViewer_FailedFullItemImage_TryAgainRestartsLoading", async () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -569,7 +569,7 @@ it("shows Try again button for failed full item", async () => {
   expect(screen.getByText("Loading image")).toBeDefined();
 });
 
-it("handles equals key for zoom in", () => {
+it("ImageViewer_EqualsKeyZoomIn_IncreasesZoomByOneStep", () => {
   render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -591,7 +591,7 @@ it("handles equals key for zoom in", () => {
   expect(output?.textContent?.trim()).toBe("125%");
 });
 
-it("shows timeout message after 30 seconds", async () => {
+it("ImageViewer_LoadingTimeoutAfterThirtySeconds_ShowsRetryMessage", async () => {
   vi.useFakeTimers();
 
   const loadFull = vi.fn().mockReturnValue({
@@ -623,14 +623,14 @@ it("shows timeout message after 30 seconds", async () => {
   vi.useRealTimers();
 });
 
-it("renders nothing when items array is empty", () => {
+it("ImageViewer_EmptyItemsArray_RendersNothing", () => {
   const { container } = render(
     <ImageViewer items={[]} index={0} onNavigate={vi.fn()} onClose={vi.fn()} />,
   );
   expect(container.querySelector(".viewer-root")).toBeNull();
 });
 
-it("navigates to previous and next images with button clicks", () => {
+it("ImageViewer_PrevAndNextButtonClicks_CallsNavigateWithAdjacentIndex", () => {
   const onNavigate = vi.fn();
   render(
     <ImageViewer
@@ -670,7 +670,7 @@ it("navigates to previous and next images with button clicks", () => {
   expect(onNavigate).toHaveBeenCalledWith(2);
 });
 
-it("zooms out to 100% from 125%", () => {
+it("ImageViewer_ZoomOutFromZoomedLevel_ReturnsToFullView", () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -695,7 +695,7 @@ it("zooms out to 100% from 125%", () => {
   expect(output?.textContent?.trim()).toBe("100%");
 });
 
-it("resets zoom and pan with reset button", () => {
+it("ImageViewer_ResetButtonDuringDrag_ResetsZoomAndPan", () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
@@ -727,7 +727,7 @@ it("resets zoom and pan with reset button", () => {
   expect(img.style.transform).toBe("translate3d(0px,0px,0) scale(1)");
 });
 
-it("does not pan after pointerCancel during drag", () => {
+it("ImageViewer_PointerCancelDuringDrag_StopsFurtherPanning", () => {
   const { container } = render(
     <ImageViewer
       items={[{ ...photo, full: "data:image/png;base64,AA==" }]}
