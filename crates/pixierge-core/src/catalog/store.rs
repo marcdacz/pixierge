@@ -540,7 +540,7 @@ mod tests {
     /// Fixed timestamp: the same-second case is forced, so this fails if the
     /// allocator ever goes back to returning an unclaimed, non-existent name.
     #[test]
-    fn backup_allocation_claims_a_distinct_name_per_call() {
+    fn store_backup_allocation_same_stamp_claims_distinct_name_per_call() {
         let scratch = Scratch::new("allocate");
         let store = scratch.path().join("catalog.sqlite3");
         let stamp = "2026-12-11T09-40-02Z";
@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_allocation_never_reuses_a_stem_of_preserved_sidecars() {
+    fn store_backup_allocation_preserved_sidecar_stem_never_reused() {
         let scratch = Scratch::new("sidecars");
         let store = scratch.path().join("catalog.sqlite3");
         let stamp = "2026-12-11T09-40-02Z";
@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn reopen_recovers_a_file_failure_but_not_an_unprepared_startup() {
+    fn store_reopen_file_failure_recovers_unprepared_startup_stays_unavailable() {
         let scratch = Scratch::new("reopen");
         let blocker = scratch.path().join("later");
         fs::write(&blocker, b"not a directory").unwrap();
@@ -608,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn accessors_describe_the_state_and_only_a_ready_store_holds_a_connection() {
+    fn store_accessors_all_states_report_status_and_only_ready_holds_connection() {
         let scratch = Scratch::new("accessors");
         let path = scratch.path().join("catalog.sqlite3");
         let mut store = CatalogStore::open(&path);
@@ -685,7 +685,7 @@ mod tests {
     /// A file that is not a SQLite database at all: the open must classify it
     /// as corrupt rather than fail or panic.
     #[test]
-    fn a_file_that_is_not_a_database_is_classified_corrupt() {
+    fn store_open_non_database_file_classifies_corrupt() {
         let scratch = Scratch::new("not-a-database");
         let path = corrupt_file(&scratch, "not-a-database");
         let store = CatalogStore::open(&path);
@@ -702,7 +702,7 @@ mod tests {
     }
 
     #[test]
-    fn orphan_sidecars_without_a_catalog_file_are_incomplete() {
+    fn store_open_orphan_sidecars_without_catalog_file_classifies_incomplete() {
         let scratch = Scratch::new("orphan-sidecar");
         let path = scratch.path().join("catalog.sqlite3");
         fs::write(sidecar_path(&path, "-wal"), b"orphan-wal").unwrap();
@@ -720,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn tables_without_a_schema_version_are_corrupt() {
+    fn store_open_tables_without_schema_version_classifies_corrupt() {
         let scratch = Scratch::new("no-version");
         let path = scratch.path().join("catalog.sqlite3");
         {
@@ -743,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn a_versioned_store_missing_required_tables_is_corrupt() {
+    fn store_open_versioned_store_missing_required_tables_classifies_corrupt() {
         let scratch = Scratch::new("missing-tables");
         let path = scratch.path().join("catalog.sqlite3");
         {
@@ -764,7 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_refuses_every_state_except_corrupt() {
+    fn store_rebuild_every_state_except_corrupt_refuses() {
         let scratch = Scratch::new("rebuild-refusals");
         let path = scratch.path().join("catalog.sqlite3");
 
@@ -794,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_preserves_the_damaged_file_and_replaces_it_with_a_fresh_store() {
+    fn store_rebuild_corrupt_store_preserves_damaged_file_and_replaces_with_fresh() {
         let scratch = Scratch::new("rebuild-success");
         let damaged = corrupt_file(&scratch, "rebuild-success");
         let mut store = CatalogStore::open(&damaged);
@@ -840,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_of_a_store_with_nothing_left_to_preserve_reports_no_preservation() {
+    fn store_rebuild_nothing_left_to_preserve_reports_unavailable() {
         let scratch = Scratch::new("rebuild-empty");
         let damaged = corrupt_file(&scratch, "rebuild-empty");
         let mut store = CatalogStore::open(&damaged);
@@ -873,7 +873,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_preserves_orphan_sidecars_when_the_database_is_gone() {
+    fn store_rebuild_database_missing_preserves_orphan_sidecars_and_becomes_ready() {
         let scratch = Scratch::new("rebuild-orphan");
         let path = scratch.path().join("catalog.sqlite3");
         fs::write(sidecar_path(&path, "-wal"), b"orphan-wal").unwrap();
@@ -896,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_scan_is_interrupted_when_the_store_reopens() {
+    fn store_open_surviving_running_scan_interrupts_run_and_source() {
         let scratch = Scratch::new("interrupted-runs");
         let path = scratch.path().join("catalog.sqlite3");
         {
