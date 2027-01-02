@@ -1322,7 +1322,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tokens_and_limits_are_validated() {
+    fn is_document_token_and_parse_limit_valid_inputs_pass_and_invalid_fail() {
         assert!(is_document_token("d-7f3a9c"));
         assert!(!is_document_token(""));
         assert!(!is_document_token("with space"));
@@ -1334,7 +1334,7 @@ mod tests {
     }
 
     #[test]
-    fn root_paths_must_be_plain_absolute_paths() {
+    fn parse_root_path_plain_absolute_paths_are_accepted() {
         assert!(parse_root_path(Some(&Value::from("/Users/marc/Pictures"))).is_ok());
         assert!(parse_root_path(Some(&Value::from("/"))).is_ok());
         // Repeated separators, dot segments and a trailing separator are
@@ -1389,7 +1389,7 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_is_refused_when_a_newer_run_started_before_the_lock() {
+    fn service_commit_if_running_newer_run_started_refuses_batch() {
         let base = scratch("superseded-before-lock");
         let (service, source) = prepared_service(&base);
         let request = serde_json::json!({
@@ -1430,7 +1430,7 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_is_refused_when_the_run_is_no_longer_running() {
+    fn service_commit_if_running_run_no_longer_running_refuses_batch() {
         let base = scratch("not-running");
         let (service, source) = prepared_service(&base);
         let request = serde_json::json!({
@@ -1470,7 +1470,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_errors_are_source_unavailable() {
+    fn io_error_code_replacement_errnos_map_to_source_unavailable() {
         for code in [libc::ELOOP, libc::EXDEV, libc::ENOTDIR, libc::ENOENT] {
             let error = std::io::Error::from_raw_os_error(code);
             assert_eq!(
@@ -1484,7 +1484,7 @@ mod tests {
     }
 
     #[test]
-    fn adoption_consumes_every_pending_confirmation_for_the_source() {
+    fn service_ensure_source_replacement_confirmation_consumes_all_pending_tokens() {
         let base = scratch("consume-token");
         let root = base.join("root");
         std::fs::create_dir_all(&root).unwrap();
@@ -1544,7 +1544,7 @@ mod tests {
     }
 
     #[test]
-    fn finalisation_never_publishes_success_after_a_stop() {
+    fn service_finalize_after_stop_never_publishes_success() {
         let base = scratch("finalise-stop");
         let (service, source) = prepared_service(&base);
         let request = serde_json::json!({
@@ -1609,7 +1609,7 @@ mod tests {
     }
 
     #[test]
-    fn status_retries_an_unavailable_store_but_keeps_a_startup_failure() {
+    fn service_catalog_status_retries_unavailable_store_but_keeps_startup_failure() {
         let base = scratch("status-retry");
         let blocker = base.join("later");
         std::fs::write(&blocker, b"not a directory").unwrap();
@@ -1634,7 +1634,7 @@ mod tests {
     }
 
     #[test]
-    fn display_names_are_trimmed_and_bounded() {
+    fn parse_display_name_values_are_trimmed_and_bounded() {
         assert_eq!(parse_display_name(None).unwrap(), None);
         assert_eq!(parse_display_name(Some(&Value::Null)).unwrap(), None);
         assert_eq!(
@@ -1668,7 +1668,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_tokens_must_be_canonical_hyphenated_uuids() {
+    fn parse_replacement_token_non_canonical_values_are_refused() {
         assert_eq!(parse_replacement_token(None).unwrap(), None);
         assert_eq!(parse_replacement_token(Some(&Value::Null)).unwrap(), None);
         let canonical = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60";
@@ -1699,7 +1699,7 @@ mod tests {
     }
 
     #[test]
-    fn ids_are_canonical_hyphenated_uuids() {
+    fn parse_id_non_canonical_ids_are_refused() {
         let canonical = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e60";
         assert_eq!(parse_id(Some(&Value::from(canonical))).unwrap(), canonical);
         // Case normalises to the canonical lowercase form.
@@ -1719,7 +1719,7 @@ mod tests {
     }
 
     #[test]
-    fn cursors_are_bounded_ascii_strings() {
+    fn parse_cursor_list_locate_and_search_cursors_are_bounded_ascii() {
         // The v1 list cursor bound is 512 bytes.
         assert_eq!(parse_cursor(None).unwrap(), None);
         assert_eq!(parse_cursor(Some(&Value::Null)).unwrap(), None);
@@ -1794,7 +1794,7 @@ mod tests {
     }
 
     #[test]
-    fn search_text_is_control_free_trimmed_and_folded() {
+    fn parse_search_text_terms_are_trimmed_folded_and_control_free() {
         assert_eq!(parse_search_text(None).unwrap(), None);
         assert_eq!(parse_search_text(Some(&Value::Null)).unwrap(), None);
         // A blank field means no filter, even beside a folder pattern.
@@ -1832,7 +1832,7 @@ mod tests {
     }
 
     #[test]
-    fn folder_patterns_delegate_to_the_pattern_validator() {
+    fn parse_folder_pattern_valid_patterns_fold_and_invalid_are_refused() {
         assert_eq!(parse_folder_pattern(None).unwrap(), None);
         assert_eq!(parse_folder_pattern(Some(&Value::Null)).unwrap(), None);
         assert_eq!(
@@ -1859,7 +1859,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_modes_are_exactly_browse_or_search() {
+    fn parse_locate_mode_canonical_modes_pass_and_others_are_refused() {
         assert_eq!(
             parse_locate_mode(Some(&Value::from("browse"))).unwrap(),
             LocateMode::Browse
@@ -1887,7 +1887,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_sizes_default_and_bound() {
+    fn parse_batch_size_sizes_default_and_are_bounded() {
         assert_eq!(
             parse_batch_size(None).unwrap(),
             scan::DEFAULT_BATCH_SIZE as u32
@@ -1920,7 +1920,7 @@ mod tests {
     }
 
     #[test]
-    fn root_paths_reject_empty_nul_overlong_and_non_string_values() {
+    fn parse_root_path_empty_nul_overlong_and_non_string_values_are_rejected() {
         assert_eq!(parse_root_path(None), Err(CatalogError::InvalidRequest));
         assert_eq!(
             parse_root_path(Some(&Value::Null)),
@@ -1947,7 +1947,7 @@ mod tests {
     }
 
     #[test]
-    fn stored_relative_paths_split_into_components_or_report_catalog_defects() {
+    fn components_from_relative_path_stored_paths_split_or_report_catalog_defects() {
         assert_eq!(
             components_from_relative_path("").unwrap(),
             Vec::<String>::new()
@@ -1969,7 +1969,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_open_failures_map_to_permission_or_availability_codes() {
+    fn scan_open_error_failures_map_to_permission_or_availability_codes() {
         assert_eq!(
             scan_open_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
             CatalogError::AccessDenied
@@ -1993,7 +1993,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_read_failures_map_to_the_approved_preview_codes() {
+    fn preview_fs_error_read_failures_map_to_the_approved_preview_codes() {
         assert_eq!(
             preview_fs_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
             CatalogError::AccessDenied
@@ -2015,7 +2015,7 @@ mod tests {
     }
 
     #[test]
-    fn mid_run_io_failures_are_source_availability_or_scan_errors() {
+    fn io_error_code_mid_run_failures_map_to_source_availability_or_scan_errors() {
         for os_error in [libc::ELOOP, libc::EXDEV, libc::ENOTDIR] {
             assert_eq!(
                 io_error_code(&std::io::Error::from_raw_os_error(os_error)),
@@ -2038,7 +2038,7 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_failures_pass_through_the_shared_store_mapping() {
+    fn sql_error_sqlite_failures_map_through_the_shared_store_mapping() {
         let corrupt = rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(26), // SQLITE_NOTADB
             Some("file is not a database".to_owned()),
