@@ -54,7 +54,8 @@ export const checks = {
       "--workspace",
       "@pixierge/desktop",
       "--",
-      "performance.spec.ts",
+      "--config",
+      "playwright.performance.config.ts",
     ],
   ],
   desktop: ["npm", ["run", "test:desktop"]],
@@ -291,10 +292,7 @@ async function main() {
   }
   for (const name of names) {
     const [command, args] = checks[name];
-    const browserArgs =
-      report.mode === "full"
-        ? ["--grep-invert", "performance\\.spec\\.ts"]
-        : extra;
+    const browserArgs = extra;
     const actualArgs = [...args, ...(name === "browser" ? browserArgs : [])];
     const measurementPath = name.endsWith("-performance")
       ? resolve(directory, `${name}.json`)

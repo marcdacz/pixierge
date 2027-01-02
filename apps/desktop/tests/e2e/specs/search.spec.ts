@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { checkAccessibility } from "./accessibility";
+import { checkAccessibility } from "../support/accessibility";
 
 async function checkA11y(page: Page) {
   // Park the pointer away from folder-tile hover surfaces (pre-existing token

@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { resolve } from "node:path";
-import { checkAccessibility } from "./accessibility";
+import { checkAccessibility } from "../support/accessibility";
 const app =
   process.env.PX_APP_URL ??
   `http://127.0.0.1:${process.env.PX_APP_PORT ?? "5174"}`;

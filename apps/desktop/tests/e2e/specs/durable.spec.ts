@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { checkAccessibility } from "./accessibility";
+import { checkAccessibility } from "../support/accessibility";
 
 // Durable-library flow with the host stubbed at the IPC boundary only:
 // `window.__TAURI_INTERNALS__` answers the approved command payloads and the
