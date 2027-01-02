@@ -74,10 +74,26 @@ npm run build-storybook
 npx playwright install chromium
 npm run test:browser
 npm run check:rust
+npm run validate -- rust-test
 npm run format:rust:check
 ```
 
 `test:browser` builds both frontends and starts isolated app/Storybook previews on `127.0.0.1:5174` and `127.0.0.1:6007`. It checks local-folder browsing, viewer/selection/Undo, keyboard focus, responsive navigation, theme persistence, component stories, accessibility and bounded thumbnail work with distinct synthetic large images. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an existing Chromium installation. Measurements are local observations, not guarantees for other devices; physical mobile, Safari and Firefox checks remain separate.
+
+## CI checks and PR evidence
+
+Pull requests and merge groups run the same checks locally available through
+`npm run validate -- --full`. The stable top-level CI statuses are **Unit tests**,
+**Integration tests**, **E2E tests** and **Performance tests**; **Frontend lint**
+and **Rust lint** remain separate required checks. Each aggregate requires every
+child job to succeed and fails on a failed, cancelled, skipped or missing child.
+Performance tests retain the search and thumbnail logs and measurements and fail
+if either measurement is absent.
+
+Before opening a PR, run the relevant local gate, retain its report, and include
+the tested revision, commands and results (and any limitations) in the PR
+verification section. Describe delivered behavior and safe evidence only; keep
+private plans out of the repository.
 
 ## License
 
@@ -103,7 +119,7 @@ npm run validate -- --full
 
 The `npm run coverage` command runs frontend and Rust coverage collection, then validates against coverage policy floors. Configure floors and exceptions in `coverage-policy.json` at the repository root. Exceptions require owner approval, a reason, follow-up ID, approver and expiration date. Expired or malformed exceptions fail validation. Use `npm run validate -- coverage` to run the coverage policy gate in isolation.
 
-A focused browser run uses existing app and Storybook builds; rebuild changed inputs first with `npm run validate -- build` and `npm run validate -- storybook`. `npm run test:browser` rebuilds both automatically. The full automated gate includes tooling tests, unit tests, types, formatting, app/Storybook builds, browser tests and Rust checks. On macOS it also runs the native desktop smoke suite and screenshot comparisons. Independent review and any lifecycle criteria outside those scenarios still require their own evidence.
+A focused browser run uses existing app and Storybook builds; rebuild changed inputs first with `npm run validate -- build` and `npm run validate -- storybook`. `npm run test:browser` rebuilds both automatically. The full automated gate includes tooling tests, unit tests, types, formatting, app/Storybook builds, browser tests and Rust checks including `cargo test --workspace --locked`. On macOS it also runs the native desktop smoke suite and screenshot comparisons. Independent review and any lifecycle criteria outside those scenarios still require their own evidence.
 
 The full gate runs both existing performance budgets. Use `npm run validate -- search-performance` or `npm run validate -- thumbnail-performance` to run one budget. The thumbnail check builds the app and Storybook before running Chromium. Each check emits a measurement JSON file beside its log. The Performance workflow runs the two checks as separate macOS jobs and retains their reports.
 

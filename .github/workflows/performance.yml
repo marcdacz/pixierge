@@ -54,3 +54,40 @@ jobs:
           name: thumbnail-performance
           path: .local/validation/
           include-hidden-files: true
+
+  performance-tests:
+    name: Performance tests
+    needs: [search, thumbnails]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify required performance children
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/check-aggregate.mjs --required search thumbnails
+      - name: Download search performance evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: search-performance
+          path: .local/performance/search
+      - name: Download thumbnail performance evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: thumbnail-performance
+          path: .local/performance/thumbnails
+      - name: Verify retained measurements
+        run: |
+          find .local/performance/search -name search-performance.json -type f -print -quit | grep -q .
+          find .local/performance/thumbnails -name thumbnail-performance.json -type f -print -quit | grep -q .
+      - name: Upload combined performance evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-tests
+          path: .local/performance
+          include-hidden-files: true
+          retention-days: 7
