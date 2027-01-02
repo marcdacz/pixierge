@@ -25,7 +25,7 @@ const folder = (
   count: 0,
 });
 
-it("builds a root-to-current trail by id, including repeated names", () => {
+it("folderTrail_BuildsTrailById_IncludesRepeatedNames", () => {
   const root = folder("root", "Same");
   const branch = folder("branch", "Same", "root");
   const current = folder("current", "Current", "branch");
@@ -38,7 +38,7 @@ it("builds a root-to-current trail by id, including repeated names", () => {
   expect(folderTrail([root, branch, current], undefined)).toEqual([]);
 });
 
-it("follows loaded ancestors and exposes hidden folders by keyboard", () => {
+it("FolderBreadcrumbs_FollowsAncestors_ExposesHiddenFoldersByKeyboard", () => {
   const folders = [
     folder("root", "Field notes"),
     folder("a", "Alpine", "root"),
@@ -75,7 +75,7 @@ it("follows loaded ancestors and exposes hidden folders by keyboard", () => {
   expect(screen.queryByRole("dialog", { name: "Hidden folders" })).toBeNull();
 });
 
-it("selects a loaded ancestor and tolerates an incomplete chain", () => {
+it("FolderBreadcrumbs_SelectsLoadedAncestor_ToleratesIncompleteChain", () => {
   const path = "Field notes / Missing / Current";
   const root = folder("root", "Field notes");
   const branch = folder("branch", "Branch", "unloaded");
@@ -94,7 +94,7 @@ it("selects a loaded ancestor and tolerates an incomplete chain", () => {
   expect(onSelect).toHaveBeenCalledWith("branch");
 });
 
-it("moves focus to the breadcrumb after hidden ancestor activation", async () => {
+it("FolderBreadcrumbs_ActivatesHiddenAncestor_ReturnsFocusToNav", async () => {
   const folders = [
     folder("root", "Field notes"),
     folder("a", "Alpine", "root"),
@@ -123,7 +123,7 @@ it("moves focus to the breadcrumb after hidden ancestor activation", async () =>
   await waitFor(() => expect(document.activeElement).toBe(nav));
 });
 
-it("closes overflow popover on outside pointerdown", () => {
+it("FolderBreadcrumbs_OutsidePointerdown_ClosesOverflowPopover", () => {
   // Use a long folder trail to force overflow
   const folders = [
     folder("root", "Field notes"),
