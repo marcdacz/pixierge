@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrations_are_ordered_and_start_at_one() {
+    fn schema_migrations_are_ordered_and_start_at_one() {
         assert_eq!(MIGRATIONS.first().map(|step| step.version), Some(1));
         assert_eq!(
             MIGRATIONS.last().map(|step| step.version),

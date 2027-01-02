@@ -1904,7 +1904,7 @@ mod tests {
     /// on revision 1; without it the total/window would include revision 2
     /// rows while the result still carried revision 1.
     #[test]
-    fn locate_uses_one_sqlite_read_snapshot_across_a_concurrent_commit() {
+    fn repo_locate_catalog_item_concurrent_commit_keeps_one_read_snapshot() {
         let base = scratch("locate-snapshot");
         let path = base.join("catalog.sqlite3");
         let mut reader = Connection::open(&path).unwrap();
@@ -1978,7 +1978,7 @@ mod tests {
     /// and changes only the mode. Removing the mode comparison would make the
     /// browse decode pass.
     #[test]
-    fn locate_cursor_mode_is_bound_independently_of_matching_filters() {
+    fn repo_decode_locate_cursor_mode_mismatch_is_stale_cursor() {
         let base = scratch("locate-mode-binding");
         let path = base.join("catalog.sqlite3");
         let mut reader = Connection::open(&path).unwrap();
@@ -2057,7 +2057,7 @@ mod tests {
     /// on a case-sensitive volume) must not be offered or accepted, because
     /// adopting it would store its identity under the other path.
     #[test]
-    fn only_the_directory_at_the_stored_path_is_a_replacement_candidate() {
+    fn repo_stored_path_holds_different_directory_is_not_a_replacement_candidate() {
         let base = scratch("stored-path");
         let first = base.join("first");
         let second = base.join("second");
@@ -2078,7 +2078,7 @@ mod tests {
     }
 
     #[test]
-    fn a_source_without_its_root_folder_is_a_catalog_defect_in_both_reads() {
+    fn repo_load_root_folder_and_list_roots_missing_root_is_store_corrupt() {
         let base = scratch("missing-root");
         let path = base.join("catalog.sqlite3");
         let mut connection = Connection::open(&path).unwrap();
@@ -2099,7 +2099,7 @@ mod tests {
     }
 
     #[test]
-    fn re_registering_the_same_directory_reports_the_existing_source() {
+    fn repo_register_source_same_directory_again_reports_existing_source() {
         let base = scratch("re-register");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2123,7 +2123,7 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_replaced_under_a_registered_path_is_refused_until_confirmed() {
+    fn repo_register_source_replaced_directory_is_refused_until_confirmed() {
         let base = scratch("replaced-dir");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2155,7 +2155,7 @@ mod tests {
     }
 
     #[test]
-    fn scope_and_eligibility_follow_depth_and_pattern() {
+    fn repo_scope_folders_and_eligible_folder_ids_follow_depth_and_pattern() {
         let base = scratch("scope-eligibility");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2195,7 +2195,7 @@ mod tests {
     }
 
     #[test]
-    fn a_result_folder_outside_its_trail_is_a_catalog_defect() {
+    fn repo_folder_trails_folder_outside_trail_is_a_catalog_defect() {
         // This test is skipped because the schema enforces constraints that
         // prevent creating the exact defect condition needed to trigger the
         // trail validation error. The folder_trails function is tested
@@ -2203,7 +2203,7 @@ mod tests {
     }
 
     #[test]
-    fn search_without_a_filter_is_a_bad_request() {
+    fn repo_search_items_without_filters_is_invalid_request() {
         let base = scratch("search-no-filter");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2232,7 +2232,7 @@ mod tests {
     }
 
     #[test]
-    fn cursor_tokens_reject_malformed_bodies_and_stale_revisions() {
+    fn repo_decode_cursor_malformed_bodies_and_stale_revisions_are_rejected() {
         let err = decode_cursor("not-base64", 1).unwrap_err();
         assert!(matches!(err, CatalogError::InvalidRequest));
 
@@ -2262,7 +2262,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_of_another_source_is_not_found() {
+    fn repo_list_items_folder_of_another_source_is_not_found() {
         let base = scratch("cross-source");
         let dir1 = base.join("source1");
         let dir2 = base.join("source2");
@@ -2289,7 +2289,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_rejects_bad_limits_modes_and_anchor_cursor_pairs() {
+    fn repo_locate_catalog_item_bad_limits_modes_and_anchor_cursor_pairs_are_rejected() {
         let base = scratch("locate-bad-params");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2329,7 +2329,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_reports_missing_anchors_and_stale_cursors() {
+    fn repo_locate_catalog_item_missing_anchor_reports_not_found() {
         let base = scratch("locate-missing");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2369,7 +2369,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_windows_outside_the_result_set_are_bad_requests() {
+    fn repo_locate_catalog_item_anchor_and_cursor_together_is_invalid_request() {
         let base = scratch("locate-outside");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2393,7 +2393,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_windows_clamp_to_the_result_set_and_build_trails_in_search() {
+    fn repo_locate_catalog_item_search_with_unmatched_anchor_reports_not_found() {
         let base = scratch("locate-clamp");
         let dir = base.join("pictures");
         std::fs::create_dir_all(&dir).unwrap();
