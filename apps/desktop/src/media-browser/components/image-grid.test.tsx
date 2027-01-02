@@ -28,7 +28,7 @@ describe("ImageGrid", () => {
     vi.useRealTimers();
   });
 
-  it("handles long press with onBegin and suppresses next click", async () => {
+  it("ImageGrid_LongPressTouch_BeginsAndSuppressesClick", async () => {
     vi.useFakeTimers();
     const onOpen = vi.fn();
     const onBegin = vi.fn();
@@ -60,7 +60,7 @@ describe("ImageGrid", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("cancels long press on pointerUp before timeout", () => {
+  it("ImageGrid_PointerUpBeforeTimeout_CancelsLongPress", () => {
     vi.useFakeTimers();
     const onBegin = vi.fn();
     render(
@@ -89,7 +89,7 @@ describe("ImageGrid", () => {
     expect(onBegin).not.toHaveBeenCalled();
   });
 
-  it("cancels long press on pointerMove beyond threshold", () => {
+  it("ImageGrid_PointerMoveBeyondThreshold_CancelsLongPress", () => {
     vi.useFakeTimers();
     const onBegin = vi.fn();
     render(
@@ -118,7 +118,7 @@ describe("ImageGrid", () => {
     expect(onBegin).not.toHaveBeenCalled();
   });
 
-  it("does not start long press with mouse or selecting mode", () => {
+  it("ImageGrid_MouseOrSelectingMode_DoesNotBeginLongPress", () => {
     vi.useFakeTimers();
     const onBegin = vi.fn();
     const { rerender } = render(
@@ -165,7 +165,7 @@ describe("ImageGrid", () => {
     expect(onBegin).not.toHaveBeenCalled();
   });
 
-  it("prevents contextmenu default after long press", () => {
+  it("ImageGrid_ContextmenuAfterLongPress_PreventsDefault", () => {
     vi.useFakeTimers();
     render(
       <ImageGrid
@@ -196,7 +196,7 @@ describe("ImageGrid", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it("does not prevent contextmenu without long press", () => {
+  it("ImageGrid_ContextmenuWithoutLongPress_DoesNotPreventDefault", () => {
     render(
       <ImageGrid
         items={items}
@@ -216,7 +216,7 @@ describe("ImageGrid", () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
-  it("navigates with arrow keys and Home/End", async () => {
+  it("ImageGrid_ArrowAndHomeEndKeys_MovesFocus", async () => {
     if (typeof globalThis.requestAnimationFrame === "undefined") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
@@ -262,7 +262,7 @@ describe("ImageGrid", () => {
     expect(document.activeElement).toBe(tiles[tiles.length - 1]);
   });
 
-  it("stays at bounds with ArrowUp and ArrowLeft", async () => {
+  it("ImageGrid_ArrowUpAndLeftAtBounds_StaysFocused", async () => {
     if (typeof globalThis.requestAnimationFrame === "undefined") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
@@ -298,7 +298,7 @@ describe("ImageGrid", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("restores focus to specified tile", async () => {
+  it("ImageGrid_RestoreIdSpecified_FocusesTile", async () => {
     if (typeof globalThis.requestAnimationFrame === "undefined") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
@@ -329,7 +329,7 @@ describe("ImageGrid", () => {
     expect(onRestoreFocus).toHaveBeenCalledWith("item-2");
   });
 
-  it("shows thumbnail error labels for unsupported and too-large previews", async () => {
+  it("ImageGrid_PreviewErrors_ShowsErrorLabels", async () => {
     const makeCache = (code: string): PreviewCache =>
       ({
         acquire: () => ({
@@ -388,7 +388,7 @@ describe("ImageGrid", () => {
     await screen.findByText("Preview too large");
   });
 
-  it("does not throw when restoreId not found", async () => {
+  it("ImageGrid_RestoreIdNotFound_DoesNotThrow", async () => {
     if (typeof globalThis.requestAnimationFrame === "undefined") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
@@ -416,7 +416,7 @@ describe("ImageGrid", () => {
     expect(document.activeElement).not.toBe(screen.getAllByRole("button")[0]);
   });
 
-  it("ignores ArrowRight on region target not tile", async () => {
+  it("ImageGrid_ArrowRightOnRegion_IgnoresKey", async () => {
     if (typeof globalThis.requestAnimationFrame === "undefined") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
@@ -443,7 +443,7 @@ describe("ImageGrid", () => {
     expect(document.activeElement).toBe(initialActive);
   });
 
-  it("navigates by column count with ArrowDown and ArrowUp on first tile", async () => {
+  it("ImageGrid_ArrowUpDownColumns_MovesFocus", async () => {
     if (typeof globalThis.requestAnimationFrame === "undefined") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
@@ -487,7 +487,7 @@ describe("ImageGrid", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("ignores unknown keys like Enter", async () => {
+  it("ImageGrid_UnknownKeyIgnored_StaysFocused", async () => {
     if (typeof globalThis.requestAnimationFrame === "undefined") {
       globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
@@ -517,7 +517,7 @@ describe("ImageGrid", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("handles scroll event without error", async () => {
+  it("ImageGrid_ScrollEvent_SchedulesMeasure", async () => {
     const rafSpy = vi.fn((cb: FrameRequestCallback) => {
       cb(0);
       return 0;
@@ -544,7 +544,7 @@ describe("ImageGrid", () => {
     expect(rafSpy).toHaveBeenCalled();
   });
 
-  it("restores focus to tile at index 60 with 80 items", async () => {
+  it("ImageGrid_RestoreIdInLargeList_FocusesTile", async () => {
     const manyItems: MediaItem[] = Array.from({ length: 80 }, (_, i) => ({
       id: `item-${i}`,
       name: `Photo ${i + 1}.jpg`,
@@ -589,7 +589,7 @@ describe("ImageGrid", () => {
     expect(onRestoreFocus).toHaveBeenCalledWith("item-60");
   });
 
-  it("keyboard End key moves focus to last tile", async () => {
+  it("ImageGrid_EndKeyFocus_MovesToLastTile", async () => {
     const keyboardItems: MediaItem[] = Array.from({ length: 5 }, (_, i) => ({
       id: `item-${i}`,
       name: `Photo ${i + 1}.jpg`,
