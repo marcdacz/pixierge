@@ -38,7 +38,7 @@ const child: MediaFolder = {
 
 const folders: MediaFolder[] = [album1, album2, child, grandchild];
 
-it("renders folder tree with select buttons and aria labels", () => {
+it("FolderTree_RendersFolderTree_SelectButtonsAndAriaLabels", () => {
   const onSelect = vi.fn();
   render(
     <FolderTree folders={folders} selected="album-1" onSelect={onSelect} />,
@@ -66,7 +66,7 @@ it("renders folder tree with select buttons and aria labels", () => {
   expect(onSelect).toHaveBeenCalledWith("album-2");
 });
 
-it("shows branch toggle for folders with children", () => {
+it("FolderTree_FoldersWithChildren_BranchToggleButtonsShown", () => {
   const onSelect = vi.fn();
   const onExpand = vi.fn();
   render(
@@ -110,7 +110,7 @@ it("shows branch toggle for folders with children", () => {
   expect(expandButton.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("expands and collapses branches", () => {
+it("FolderTree_ExpandCollapseBranches_ChildrenVisibilityUpdates", () => {
   const onSelect = vi.fn();
   const onExpand = vi.fn();
   render(
@@ -148,7 +148,7 @@ it("expands and collapses branches", () => {
   expect(screen.getByRole("button", { name: /Child 12/ })).toBeDefined();
 });
 
-it("auto-expands ancestors when selecting deep folder", () => {
+it("FolderTree_SelectingDeepFolder_AncestorsAutoExpanded", () => {
   const onSelect = vi.fn();
   render(
     <FolderTree folders={folders} selected="grandchild" onSelect={onSelect} />,
@@ -169,7 +169,7 @@ it("auto-expands ancestors when selecting deep folder", () => {
   expect(album1Button).toBeDefined();
 });
 
-it("shows load more button when moreFolders entry exists", () => {
+it("FolderTree_MoreFoldersEntryExists_LoadMoreButtonShown", () => {
   const onSelect = vi.fn();
   const onLoadMore = vi.fn();
   const moreFolders = { "album-1": "token-123" };
@@ -193,7 +193,7 @@ it("shows load more button when moreFolders entry exists", () => {
   expect(onLoadMore).toHaveBeenCalledWith("album-1");
 });
 
-it("respects controlled expanded mode", () => {
+it("FolderTree_ControlledExpandedMode_ExpansionChangeReported", () => {
   const onSelect = vi.fn();
   const onExpandedChange = vi.fn();
   const expanded = new Set(["album-1", "child"]);
@@ -223,7 +223,7 @@ it("respects controlled expanded mode", () => {
   expect(callArg.has("child")).toBe(true);
 });
 
-it("disables buttons when busy", () => {
+it("FolderTree_BusyMode_AllButtonsDisabled", () => {
   const onSelect = vi.fn();
   render(
     <FolderTree
@@ -250,7 +250,7 @@ it("disables buttons when busy", () => {
   expect(onSelect).not.toHaveBeenCalled();
 });
 
-it("renders root as expanded by default in uncontrolled mode", () => {
+it("FolderTree_UncontrolledMode_RootExpandedByDefault", () => {
   render(
     <FolderTree folders={folders} selected="album-1" onSelect={vi.fn()} />,
   );
@@ -261,7 +261,7 @@ it("renders root as expanded by default in uncontrolled mode", () => {
   expect(rootCollapse.getAttribute("aria-expanded")).toBe("true");
 });
 
-it("respects initialExpandedIds prop", () => {
+it("FolderTree_InitialExpandedIds_SpecifiedBranchExpanded", () => {
   render(
     <FolderTree
       folders={folders}
@@ -275,7 +275,7 @@ it("respects initialExpandedIds prop", () => {
   expect(screen.getByRole("button", { name: /Grandchild 7/ })).toBeDefined();
 });
 
-it("handles window resize event without error", () => {
+it("FolderTree_WindowResize_ScrollIntoViewCalledWithoutError", () => {
   const mockScrollIntoView = vi.fn();
   const originalScrollIntoView = Element.prototype.scrollIntoView;
   const originalGetBoundingClientRect =
@@ -300,7 +300,7 @@ it("handles window resize event without error", () => {
   HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
 });
 
-it("renders child row expanded with uncontrolled initialExpandedIds", () => {
+it("FolderTree_UncontrolledInitialExpandedIds_ChildRowExpanded", () => {
   render(
     <FolderTree
       folders={folders}
