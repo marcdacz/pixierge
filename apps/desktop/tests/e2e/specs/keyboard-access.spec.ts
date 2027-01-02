@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-test("viewer Undo is inside the modal and keyboard reachable", async ({
+test("UndoViaKeyboard_ViewerModal_StaysInsideAndReachable", async ({
   page,
 }) => {
   await page.goto(
@@ -29,9 +29,7 @@ test("viewer Undo is inside the modal and keyboard reachable", async ({
     page.locator(".browser-toolbar .title-row > span"),
   ).toContainText("1 image");
 });
-test("More actions restore keyboard focus to their trigger", async ({
-  page,
-}) => {
+test("UseMoreActions_Menu_RestoresFocusToTrigger", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=milestone-1-media-browser--selection&viewMode=story",
   );

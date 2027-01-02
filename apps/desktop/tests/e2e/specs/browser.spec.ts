@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { checkAccessibility } from "../support/accessibility";
 const story = (name: string) =>
   `/iframe.html?id=milestone-1-media-browser--${name}&viewMode=story`;
-test("mobile navigation appears at the desktop minimum width", async ({
+test("ResizeViewport_MobileNavigation_SwitchesAtDesktopMinimumWidth", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 641, height: 800 });
@@ -19,7 +19,7 @@ test("mobile navigation appears at the desktop minimum width", async ({
     ),
   ).toBe(true);
 });
-test("approved breadcrumbs, folder cards and truncation hold at desktop and mobile widths", async ({
+test("ResizeAcrossWidths_BreadcrumbsAndFolderCards_HoldApprovedLayout", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -183,7 +183,7 @@ test("approved breadcrumbs, folder cards and truncation hold at desktop and mobi
   }
 });
 
-test("undo safely removes an active copied image and clears a later selection", async ({
+test("TriggerUndo_CopiedImageAndSelection_SafelyRemovesAndClears", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -223,9 +223,7 @@ test("undo safely removes an active copied image and clears a later selection", 
   await expect(page.getByRole("heading", { name: /selected/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
-test("locks destination during a pending action and preserves native dialog focus", async ({
-  page,
-}) => {
+test("MoveItems_DestinationDialog_LocksAndPreservesFocus", async ({ page }) => {
   await page.goto(story("selection-recovery"));
   await page.getByRole("button", { name: "Move", exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -245,7 +243,7 @@ test("locks destination during a pending action and preserves native dialog focu
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("status")).toContainText("moved to Coast");
 });
-test("windowed keyboard navigation and responsive space controls preserve focus", async ({
+test("NavigateWindowedGrid_KeyboardAndSpaceControls_PreserveFocus", async ({
   page,
 }) => {
   await page.goto(story("ten-thousand-images"));
@@ -288,7 +286,7 @@ test("windowed keyboard navigation and responsive space controls preserve focus"
     ),
   ).toBe(true);
 });
-test("mobile eight-level folders, search, notifications and touch cancellation", async ({
+test("ExerciseMobileControls_FoldersSearchAndNotifications_HandleTouchAndFocus", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -343,36 +341,41 @@ test("mobile eight-level folders, search, notifications and touch cancellation",
   ).toBe(true);
   await context.close();
 });
-for (const name of [
-  "browse",
-  "first-folder",
-  "reading-folder",
-  "unavailable-folder",
-  "broken-image",
-  "light-theme",
-  "selection",
-  "photos-only",
-  "search-no-results",
+for (const [storySlug, targetName] of [
+  ["browse", "Browse"],
+  ["first-folder", "FirstFolder"],
+  ["reading-folder", "ReadingFolder"],
+  ["unavailable-folder", "UnavailableFolder"],
+  ["broken-image", "BrokenImage"],
+  ["light-theme", "LightTheme"],
+  ["selection", "Selection"],
+  ["photos-only", "PhotosOnly"],
+  ["search-no-results", "SearchNoResults"],
 ]) {
-  test(`accessibility: ${name}`, async ({ page }) => {
-    await page.goto(story(name));
+  test(`CheckAccessibility_${targetName}_NoViolations`, async ({ page }) => {
+    await page.goto(story(storySlug));
     await expect(page.locator(".pixierge")).toBeVisible();
     await checkAccessibility(page);
   });
 }
-for (const id of [
-  "components-folder-tree--browse",
-  "components-folder-tree--busy",
-  "components-search--search",
-  "components-search--disabled",
-  "components-selection-actions--selected",
-  "components-selection-actions--no-selection",
-  "components-selection-actions--destination-pending",
-  "components-selection-actions--retry",
-  "components-image-viewer--browse",
-  "components-image-viewer--unavailable",
+for (const [id, contractTarget] of [
+  ["components-folder-tree--browse", "FolderTreeBrowse"],
+  ["components-folder-tree--busy", "FolderTreeBusy"],
+  ["components-search--search", "SearchSearch"],
+  ["components-search--disabled", "SearchDisabled"],
+  ["components-selection-actions--selected", "SelectionActionsSelected"],
+  ["components-selection-actions--no-selection", "SelectionActionsNoSelection"],
+  [
+    "components-selection-actions--destination-pending",
+    "SelectionActionsDestinationPending",
+  ],
+  ["components-selection-actions--retry", "SelectionActionsRetry"],
+  ["components-image-viewer--browse", "ImageViewerBrowse"],
+  ["components-image-viewer--unavailable", "ImageViewerUnavailable"],
 ]) {
-  test(`component contract: ${id}`, async ({ page }) => {
+  test(`VerifyComponentContract_${contractTarget}_MatchesContract`, async ({
+    page,
+  }) => {
     await page.goto(`/iframe.html?id=${id}&viewMode=story`);
     await expect(page.locator(".pixierge")).toBeVisible();
     if (id === "components-folder-tree--browse")
@@ -385,7 +388,7 @@ for (const id of [
     await checkAccessibility(page);
   });
 }
-test("thumbnail source replacement visibly recovers a failed preview", async ({
+test("ReplaceThumbnailSource_FailedThumbnail_VisiblyRecovers", async ({
   page,
 }) => {
   await page.goto(
@@ -402,7 +405,7 @@ test("thumbnail source replacement visibly recovers a failed preview", async ({
     )
     .toBeGreaterThan(0);
 });
-test("light selection and narrow layouts retain accessible controls", async ({
+test("VerifyAccessibility_LightSelectionAndNarrowLayout_RetainsControls", async ({
   page,
 }) => {
   await page.goto(story("selection") + "&args=theme:light");

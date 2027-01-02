@@ -529,7 +529,7 @@ async function openAlpine(page: Page) {
   ).toBeVisible();
 }
 
-test("scoped search keeps duplicate IDs distinct, excludes outside matches and clears to browse across themes and widths", async ({
+test("SearchScopedQuery_ResultList_KeepsDuplicatesDistinctAndClearsToBrowse", async ({
   page,
 }) => {
   await installHost(page);
@@ -592,7 +592,7 @@ test("scoped search keeps duplicate IDs distinct, excludes outside matches and c
   ).toHaveCount(0);
 });
 
-test("debounced queries discard stale responses and search pages retry and recover from STALE_CURSOR", async ({
+test("SearchStaleCursor_QueryResults_RetriesWithoutDuplicates", async ({
   page,
 }) => {
   await installHost(page);
@@ -665,7 +665,7 @@ test("debounced queries discard stale responses and search pages retry and recov
   await checkA11y(page);
 });
 
-test("result breadcrumbs collapse by width, overflow by keyboard, reveal a later page without selection and restore the search", async ({
+test("OpenSearchResult_DeepFolderItem_FocusesTileAndRestoresSearch", async ({
   page,
 }) => {
   await installHost(page);
@@ -864,7 +864,7 @@ test("result breadcrumbs collapse by width, overflow by keyboard, reveal a later
   await checkA11y(page);
 });
 
-test("pending, empty/no-match and selection-disabled search states keep axe coverage across widths and themes", async ({
+test("AuditSearchStates_PendingEmptyAndDisabled_KeepAxeCoverage", async ({
   page,
 }) => {
   await installHost(page);
