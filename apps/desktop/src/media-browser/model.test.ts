@@ -23,3 +23,6 @@ it("createLibrary_LargeLibraryItems_UsesThumbAndFullVariantsNotOriginalSizes", (
     ),
   ).toBe(true);
 });
+it("Proof_RequiredChecks_Fails", () => {
+  expect(true).toBe(false);
+});
