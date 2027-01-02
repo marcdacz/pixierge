@@ -305,7 +305,7 @@ fn folder_named(page: &Value, name: &str) -> Value {
 }
 
 #[test]
-fn ac01_scan_fixture_hierarchy_and_counts_keep_duplicate_names_distinct() {
+fn scan_source_deep_tree_with_duplicate_folder_names_keeps_counts_and_distinct_ids() {
     let temp = TempDir::new("search-depth");
     let root = temp.path().join("Deep8");
     let mut deep = root.join("Trips").join("Deep");
@@ -446,7 +446,7 @@ fn ac01_scan_fixture_hierarchy_and_counts_keep_duplicate_names_distinct() {
 // ---------------------------------------------------------------- AC02
 
 #[test]
-fn ac02_filename_text_is_a_folded_literal_substring() {
+fn search_items_filename_text_is_a_folded_literal_substring() {
     let fixture = fixture();
     let root = fixture.root.clone();
 
@@ -588,7 +588,7 @@ fn tempdir_books(fixture: &Fixture) -> (String, String) {
 }
 
 #[test]
-fn ac02_folder_patterns_match_whole_source_relative_paths() {
+fn search_items_folder_patterns_match_whole_source_relative_paths() {
     let fixture = fixture();
     let root = fixture.root.clone();
     let alpine = fixture.folder("Alpine").to_owned();
@@ -658,7 +658,7 @@ fn ac02_folder_patterns_match_whole_source_relative_paths() {
 // ---------------------------------------------------------------- AC03
 
 #[test]
-fn ac03_pages_cover_every_match_once_in_a_stable_order() {
+fn search_items_pages_cover_every_match_once_in_a_stable_order() {
     let temp = TempDir::new("search-paging");
     let pictures = temp.path().join(ROOT_NAME);
     std::fs::create_dir_all(&pictures).unwrap();
@@ -834,7 +834,7 @@ fn ac03_pages_cover_every_match_once_in_a_stable_order() {
 // ---------------------------------------------------------------- AC04
 
 #[test]
-fn ac04_invalid_folder_filter_limit_and_cursor_are_typed() {
+fn search_items_invalid_folder_filter_limit_and_cursor_are_typed() {
     let fixture = fixture();
     let root = fixture.root.clone();
     let service = &fixture.service;
@@ -990,7 +990,7 @@ fn base64_decode(raw: &str) -> Vec<u8> {
 }
 
 #[test]
-fn ac04_cursors_are_bound_to_folder_query_and_revision() {
+fn search_items_cursors_are_bound_to_folder_query_and_revision() {
     let fixture = fixture();
     let root = fixture.root.clone();
     let alpine = fixture.folder("Alpine").to_owned();
@@ -1130,7 +1130,7 @@ fn ac04_cursors_are_bound_to_folder_query_and_revision() {
 /// revision on a content commit. This drives a real scan instead of writing a
 /// revision by hand, so the test fails if import stops invalidating pages.
 #[test]
-fn ac04_a_real_scan_commit_invalidates_outstanding_pages() {
+fn scan_source_real_commit_invalidates_outstanding_pages() {
     let temp = TempDir::new("search-scan-stale");
     let root = temp.path().join("Scan");
     std::fs::create_dir_all(root.join("Alpine")).unwrap();
@@ -1217,7 +1217,7 @@ fn ac04_a_real_scan_commit_invalidates_outstanding_pages() {
 }
 
 #[test]
-fn ac04_responses_are_bounded_and_trails_cover_only_page_folders() {
+fn search_items_responses_are_bounded_and_trails_cover_only_page_folders() {
     let temp = TempDir::new("search-bounds");
     let pictures = temp.path().join(ROOT_NAME);
     std::fs::create_dir_all(&pictures).unwrap();
@@ -1330,7 +1330,7 @@ fn ac04_responses_are_bounded_and_trails_cover_only_page_folders() {
 // ---------------------------------------------------------------- AC05
 
 #[test]
-fn ac05_each_page_supplies_one_complete_trail_per_result_folder() {
+fn search_items_each_page_supplies_one_complete_trail_per_result_folder() {
     let fixture = fixture();
     let root = fixture.root.clone();
     let service = &fixture.service;
@@ -1407,7 +1407,7 @@ fn ac05_each_page_supplies_one_complete_trail_per_result_folder() {
 /// a parent in another source. The trail walk must not follow that link and
 /// present a complete-looking breadcrumb ending in the wrong library.
 #[test]
-fn ac05_a_cross_source_parent_is_reported_as_damaged() {
+fn search_items_cross_source_parent_is_reported_as_damaged() {
     let temp = TempDir::new("search-damaged-trail");
     let pictures = temp.path().join("Pictures");
     let books = temp.path().join("Books");
@@ -1468,7 +1468,7 @@ fn ac05_a_cross_source_parent_is_reported_as_damaged() {
 }
 
 #[test]
-fn availability_and_store_failures_are_distinct_from_empty_results() {
+fn search_items_availability_and_store_failures_are_distinct_from_empty_results() {
     let temp = TempDir::new("search-availability");
     let pictures = temp.path().join(ROOT_NAME);
     std::fs::create_dir_all(&pictures).unwrap();
@@ -1531,7 +1531,7 @@ fn availability_and_store_failures_are_distinct_from_empty_results() {
 }
 
 #[test]
-fn ac04_v1_list_paging_is_unchanged_by_the_new_cursor() {
+fn list_items_v1_paging_is_unchanged_by_the_new_cursor() {
     let fixture = fixture();
     let alpine = fixture.folder("Alpine").to_owned();
     let service = &fixture.service;
