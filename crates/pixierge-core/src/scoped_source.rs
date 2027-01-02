@@ -527,7 +527,7 @@ mod tests {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     #[test]
-    fn symlink_swaps_never_read_the_external_file() {
+    fn read_count_with_symlink_swap_race_never_reads_external_file() {
         let parent = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -558,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_regular_file_on_unexpected_device() {
+    fn validate_file_with_unexpected_device_rejects_regular_file() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -572,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_device_crossing_into_devfs() {
+    fn read_count_crossing_into_devfs_is_rejected() {
         let source = ScopedSource::open(Path::new("/")).unwrap();
         let device = std::fs::metadata("/dev/null").unwrap();
         assert_ne!(source.device, device.dev());
@@ -582,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_roots_remain_independently_scoped() {
+    fn open_with_overlapping_roots_remains_independently_scoped() {
         let parent = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -605,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn replaced_ancestor_and_revoked_root_are_rejected() {
+    fn read_count_after_root_revocation_and_ancestor_replacement_is_rejected() {
         let parent = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -625,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn directory_without_search_permission_is_rejected() {
+    fn open_directory_without_search_permission_is_rejected() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -639,7 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn moved_or_replaced_root_expires() {
+    fn read_count_with_moved_or_replaced_root_expires() {
         let parent = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_entry_that_vanished_is_reported_not_fatal() {
+    fn entry_kind_for_vanished_unknown_entry_returns_none() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -677,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn page_assembly_reports_a_vanished_unknown_entry_and_continues() {
+    fn next_batch_with_vanished_entry_reports_unstable_and_continues() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -719,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn directory_pages_stream_and_are_bounded() {
+    fn next_batch_streams_directory_pages_within_bounds() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -766,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn symlinks_are_reported_and_never_opened() {
+    fn next_batch_with_symlinks_reports_them_without_opening() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_on_another_device_is_refused() {
+    fn open_dir_on_another_device_is_refused() {
         let source = ScopedSource::open(Path::new("/")).unwrap();
         let result = source.open_dir(&["dev".to_owned()]);
         match result {
@@ -825,7 +825,7 @@ mod tests {
     }
 
     #[test]
-    fn revalidate_expires_a_replaced_root() {
+    fn revalidate_with_replaced_root_expires() {
         let parent = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -844,7 +844,7 @@ mod tests {
     }
 
     #[test]
-    fn read_file_returns_bytes_under_the_preview_cap() {
+    fn read_file_within_preview_cap_returns_file_bytes() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -885,7 +885,7 @@ mod tests {
     }
 
     #[test]
-    fn read_file_refuses_symlinks_hard_links_and_links_left_after_the_read() {
+    fn read_file_with_symlinks_or_hard_links_is_refused() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -910,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn confines_reads_to_regular_unlinked_files() {
+    fn read_count_confines_reads_to_regular_unlinked_files() {
         let root = std::env::temp_dir().join(format!("pixierge-scope-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("image"), b"test").unwrap();
