@@ -16,7 +16,7 @@ const MARKER_STEP: Migration = Migration {
 };
 
 #[test]
-fn fresh_store_creates_the_approved_schema_v1() {
+fn store_open_fresh_store_creates_the_approved_schema_v1() {
     let temp = TempDir::new("fresh");
     let db = temp.store_path();
     let mut store = CatalogStore::open(&db);
@@ -81,7 +81,7 @@ fn fresh_store_creates_the_approved_schema_v1() {
 }
 
 #[test]
-fn unsupported_extensions_are_rejected_by_the_schema() {
+fn store_open_unsupported_extensions_rejected_by_schema() {
     let temp = TempDir::new("extension");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -139,7 +139,7 @@ fn unsupported_extensions_are_rejected_by_the_schema() {
 }
 
 #[test]
-fn corrupt_store_requires_recovery_and_rebuild_preserves_bytes() {
+fn rebuild_catalog_corrupt_store_preserves_damaged_bytes_in_backup() {
     let temp = TempDir::new("corrupt");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -240,7 +240,7 @@ fn corrupt_store_requires_recovery_and_rebuild_preserves_bytes() {
 }
 
 #[test]
-fn newer_schema_is_unsupported_and_rebuild_is_refused() {
+fn rebuild_catalog_newer_schema_version_returns_store_version_unsupported() {
     let temp = TempDir::new("newer");
     let db = temp.store_path();
     drop(CatalogStore::open(&db));
@@ -281,7 +281,7 @@ fn newer_schema_is_unsupported_and_rebuild_is_refused() {
 }
 
 #[test]
-fn migration_steps_commit_one_at_a_time_and_roll_back_on_failure() {
+fn apply_migrations_steps_commit_one_at_a_time_and_roll_back_on_failure() {
     let temp = TempDir::new("migrate");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -387,7 +387,7 @@ fn migration_steps_commit_one_at_a_time_and_roll_back_on_failure() {
 }
 
 #[test]
-fn interrupted_sweep_marks_only_the_owners_of_running_runs() {
+fn store_open_interrupted_sweep_marks_only_the_owners_of_running_runs() {
     let temp = TempDir::new("interrupted");
     let pictures = create_pictures(temp.path());
     let books = create_books(temp.path());
@@ -473,7 +473,7 @@ fn interrupted_sweep_marks_only_the_owners_of_running_runs() {
 }
 
 #[test]
-fn startup_sweep_keeps_a_newer_completed_run_state() {
+fn store_open_startup_sweep_keeps_a_newer_completed_run_state() {
     let temp = TempDir::new("sweep-latest");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -542,7 +542,7 @@ fn startup_sweep_keeps_a_newer_completed_run_state() {
 }
 
 #[test]
-fn orphaned_sidecars_can_be_rebuilt_and_are_preserved() {
+fn rebuild_catalog_orphaned_sidecars_are_preserved() {
     let temp = TempDir::new("orphan");
     let db = temp.store_path();
     drop(CatalogStore::open(&db));
@@ -612,7 +612,7 @@ fn orphaned_sidecars_can_be_rebuilt_and_are_preserved() {
 }
 
 #[test]
-fn rebuilds_in_the_same_second_keep_separate_backups() {
+fn rebuild_catalog_same_second_rebuilds_keep_separate_backups() {
     let temp = TempDir::new("collision");
     let db = temp.store_path();
     drop(CatalogStore::open(&db));

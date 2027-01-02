@@ -63,7 +63,7 @@ fn encode_cursor(value: &Value) -> String {
 }
 
 #[test]
-fn payloads_expose_durable_ids_rather_than_rowids() {
+fn list_items_payloads_expose_uuid_v7_instead_of_rowids() {
     let temp = TempDir::new("payloads");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -177,7 +177,7 @@ fn payloads_expose_durable_ids_rather_than_rowids() {
 }
 
 #[test]
-fn keyset_paging_is_ordered_and_stable() {
+fn list_folders_keyset_paging_is_ordered_and_stable() {
     let temp = TempDir::new("paging");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -284,7 +284,7 @@ fn keyset_paging_is_ordered_and_stable() {
 }
 
 #[test]
-fn stale_cursor_rejects_after_a_committed_write() {
+fn list_items_cursor_after_committed_write_returns_stale_cursor_error() {
     let temp = TempDir::new("stale");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -328,7 +328,7 @@ fn stale_cursor_rejects_after_a_committed_write() {
 }
 
 #[test]
-fn unavailable_source_is_not_an_empty_library() {
+fn source_state_moved_root_reports_missing_not_empty() {
     let temp = TempDir::new("unavailable");
     let pictures = create_pictures(temp.path());
     let books = create_books(temp.path());
@@ -441,7 +441,7 @@ fn unavailable_source_is_not_an_empty_library() {
 }
 
 #[test]
-fn document_token_is_required_and_validated() {
+fn catalog_status_missing_invalid_or_rotated_document_token_rejected() {
     let temp = TempDir::new("tokens");
     let db = temp.store_path();
     let service = CatalogService::open(&db);
@@ -485,7 +485,7 @@ fn document_token_is_required_and_validated() {
 }
 
 #[test]
-fn the_store_persists_no_file_handles_or_blob_urls() {
+fn ensure_source_persisted_store_has_no_file_handles_or_blob_urls() {
     let temp = TempDir::new("persistence");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -541,7 +541,7 @@ fn the_store_persists_no_file_handles_or_blob_urls() {
 }
 
 #[test]
-fn rebuild_requires_an_explicit_confirmation_and_a_corrupt_store() {
+fn rebuild_catalog_unconfirmed_or_healthy_store_returns_invalid_request() {
     let temp = TempDir::new("confirm");
     let db = temp.store_path();
     let service = CatalogService::open(&db);
@@ -585,7 +585,7 @@ fn rebuild_requires_an_explicit_confirmation_and_a_corrupt_store() {
 }
 
 #[test]
-fn long_names_page_through_compact_cursors() {
+fn list_folders_long_names_page_through_compact_cursors() {
     let temp = TempDir::new("long-names");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -665,7 +665,7 @@ fn long_names_page_through_compact_cursors() {
 }
 
 #[test]
-fn cursor_tampering_cannot_skip_rows() {
+fn list_items_tampered_cursor_never_skips_rows() {
     let temp = TempDir::new("tamper");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -775,7 +775,7 @@ fn cursor_tampering_cannot_skip_rows() {
 }
 
 #[test]
-fn descendant_counts_stay_within_the_source_and_depth() {
+fn list_folders_descendant_counts_stay_within_source_and_depth() {
     let temp = TempDir::new("descendants");
     let pictures = create_pictures(temp.path());
     let books = create_books(temp.path());
