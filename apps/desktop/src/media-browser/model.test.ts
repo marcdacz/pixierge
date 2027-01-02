@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { gridWindow } from "./model";
 import { createLibrary } from "./fixtures";
-it("keeps a 10,000-item library bounded to visible rows and overscan at either end", () => {
+it("gridWindow_LargeLibraryAtScrollExtremes_ReturnsBoundedWindowWithOverscan", () => {
   for (const top of [0, 10000, 200000]) {
     const g = gridWindow(10000, 1000, 700, top, 192);
     expect(g.end - g.start).toBeLessThanOrEqual(50);
@@ -10,11 +10,11 @@ it("keeps a 10,000-item library bounded to visible rows and overscan at either e
     expect(g.offset % g.rowHeight).toBe(0);
   }
 });
-it("handles narrow layouts and an empty collection", () => {
+it("gridWindow_NarrowLayoutAndEmptyCollection_ReturnsSingleColumnAndEmptyRange", () => {
   expect(gridWindow(1, 100, 400, 0, 192).columns).toBe(1);
   expect(gridWindow(0, 100, 400, 0, 192).end).toBe(0);
 });
-it("does not request original-size images for grid thumbnails", () => {
+it("createLibrary_LargeLibraryItems_UsesThumbAndFullVariantsNotOriginalSizes", () => {
   const data = createLibrary(10000);
   expect(new Set(data.items.map((i) => i.id)).size).toBe(10000);
   expect(

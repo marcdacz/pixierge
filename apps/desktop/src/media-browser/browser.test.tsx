@@ -2,13 +2,13 @@ import { expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MediaBrowser } from "./browser-preview";
 import { createLibrary, deniedAdapter } from "./fixtures";
-it("mounts fewer than 60 tiles for 10,000 items and no viewer images until opened", () => {
+it("MediaBrowser_MountTenThousandItems_VirtualizesTilesAndDefersViewerImages", () => {
   const { container } = render(<MediaBrowser count={10000} />);
   expect(container.querySelectorAll(".image-tile").length).toBeLessThan(60);
   expect(container.querySelector(".full-image")).toBeNull();
   expect(screen.getByText("10,000 images")).toBeTruthy();
 });
-it("opens, navigates, zooms and restores focus to the current image on close", async () => {
+it("MediaBrowser_OpenNavigateZoomAndClose_RestoresFocusToCurrentImage", async () => {
   render(<MediaBrowser />);
   fireEvent.click(
     screen.getByRole("button", { name: "Open Alpine morning 01.jpg" }),
@@ -31,7 +31,7 @@ it("opens, navigates, zooms and restores focus to the current image on close", a
     ),
   );
 });
-it("does not navigate beyond a single image", async () => {
+it("MediaBrowser_SingleImageLibrary_DisablesNextAndPreviousButtons", async () => {
   render(<MediaBrowser count={1} />);
   fireEvent.click(screen.getByRole("button", { name: /Open Alpine/ }));
   await screen.findByRole("dialog");
@@ -47,7 +47,7 @@ it("does not navigate beyond a single image", async () => {
     ).disabled,
   ).toBe(true);
 });
-it("adds a sample folder from the empty state", async () => {
+it("MediaBrowser_UseSampleLibraryFromEmptyState_AddsFolderAndShowsStatus", async () => {
   render(
     <MediaBrowser
       initialState="empty"
@@ -61,7 +61,7 @@ it("adds a sample folder from the empty state", async () => {
   await screen.findByText("12 images");
   expect(screen.getByRole("status").textContent).toContain("Folder added");
 });
-it("shows a recoverable read failure", async () => {
+it("MediaBrowser_UseSampleLibraryWithDeniedAdapter_ShowsRecoverableErrorAndRetry", async () => {
   render(<MediaBrowser initialState="empty" adapter={deniedAdapter} />);
   fireEvent.click(
     screen.getByRole("button", { name: "Add your first folder" }),
@@ -73,7 +73,7 @@ it("shows a recoverable read failure", async () => {
     screen.getByRole("button", { name: "Choose another folder" }),
   ).toBeTruthy();
 });
-it("can cancel a pending read and ignore its late result", async () => {
+it("MediaBrowser_CancelPendingFolderRead_IgnoresLateResult", async () => {
   let resolve!: (v: ReturnType<typeof createLibrary>) => void;
   render(
     <MediaBrowser
@@ -97,7 +97,7 @@ it("can cancel a pending read and ignore its late result", async () => {
   );
 });
 
-it("handles broken thumbnails without hiding the open control", () => {
+it("MediaBrowser_ThumbnailLoadError_ShowsFallbackAndKeepsOpenControl", () => {
   const { container } = render(<MediaBrowser brokenImage />);
   fireEvent.error(container.querySelector(".thumbnail img")!);
   expect(screen.getByText("Preview unavailable")).toBeTruthy();
@@ -105,7 +105,7 @@ it("handles broken thumbnails without hiding the open control", () => {
     screen.getByRole("button", { name: "Open Alpine morning 01.jpg" }),
   ).toBeTruthy();
 });
-it("reads local files through object URLs and releases them on unmount", async () => {
+it("MediaBrowser_SelectLocalFiles_CreatesObjectUrlsAndRevokesOnUnmount", async () => {
   const create = vi.fn(() => "blob:fixture"),
     revoke = vi.fn();
   vi.stubGlobal(

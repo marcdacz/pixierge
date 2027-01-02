@@ -2,14 +2,14 @@ import { describe, it, expect, vi } from "vitest";
 import { readLocalLibrary } from "./local-library";
 
 describe("readLocalLibrary", () => {
-  it("throws error when no supported files are present", () => {
+  it("readLocalLibrary_NoSupportedImages_ThrowsError", () => {
     const unsupported = [new File(["x"], "test.txt", { type: "text/plain" })];
     expect(() => readLocalLibrary(unsupported)).toThrow(
       "No supported images were found. Choose a folder containing JPEG, PNG, WebP, GIF, AVIF or BMP files.",
     );
   });
 
-  it("filters unsupported files and keeps supported", () => {
+  it("readLocalLibrary_MixedFileTypes_KeepsOnlySupportedImages", () => {
     const files = [
       new File(["x"], "test.txt", { type: "text/plain" }),
       new File(["x"], "image1.jpg", { type: "image/jpeg" }),
@@ -22,7 +22,7 @@ describe("readLocalLibrary", () => {
     expect(result.library.items[1].name).toBe("image2.png");
   });
 
-  it("derives folder name from webkitRelativePath", () => {
+  it("readLocalLibrary_FileWithRelativePath_DerivesFolderNameFromPath", () => {
     const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
     Object.defineProperty(file, "webkitRelativePath", {
       value: "Trip/a.jpg",
@@ -32,7 +32,7 @@ describe("readLocalLibrary", () => {
     expect(result.library.folders[0].path).toBe("Local folder / Trip");
   });
 
-  it("uses 'Selected folder' when no webkitRelativePath", () => {
+  it("readLocalLibrary_FileWithoutRelativePath_UsesSelectedFolderName", () => {
     const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
     const result = readLocalLibrary([file]);
     expect(result.library.folders[0].name).toBe("Selected folder");
@@ -41,7 +41,7 @@ describe("readLocalLibrary", () => {
     );
   });
 
-  it("calls URL.revokeObjectURL on dispose", () => {
+  it("readLocalLibrary_DisposeLibrary_RevokesAllObjectUrls", () => {
     let urlCounter = 0;
     vi.stubGlobal("URL", {
       ...URL,
@@ -69,7 +69,7 @@ describe("readLocalLibrary", () => {
     vi.unstubAllGlobals();
   });
 
-  it("creates items with correct structure", () => {
+  it("readLocalLibrary_SingleSupportedFile_CreatesExpectedFolderAndItemStructure", () => {
     const file = new File(["x"], "photo.jpg", { type: "image/jpeg" });
     Object.defineProperty(file, "webkitRelativePath", {
       value: "Vacation/photo.jpg",
@@ -96,7 +96,7 @@ describe("readLocalLibrary", () => {
     expect(result.library.items[0].full).toMatch(/^blob:/);
   });
 
-  it("handles all supported image types", () => {
+  it("readLocalLibrary_AllSupportedImageTypes_KeepsAllSixItems", () => {
     const files = [
       new File(["x"], "a.jpg", { type: "image/jpeg" }),
       new File(["x"], "b.png", { type: "image/png" }),
@@ -109,7 +109,7 @@ describe("readLocalLibrary", () => {
     expect(result.library.items).toHaveLength(6);
   });
 
-  it("revokes URLs on error even if created", () => {
+  it("readLocalLibrary_ObjectUrlCreationFails_RevokesAlreadyCreatedUrls", () => {
     let callCount = 0;
     vi.stubGlobal("URL", {
       ...URL,

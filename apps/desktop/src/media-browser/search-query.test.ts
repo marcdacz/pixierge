@@ -5,7 +5,7 @@ import { fitTrailSegments } from "./components/result-breadcrumbs";
 // PX-03-T03: one quoted folder: clause is split out from filename text; the
 // resulting fields are the approved search_items inputs.
 describe("search query parsing", () => {
-  it("treats plain text as filename text only", () => {
+  it("parseSearchQuery_PlainTextQuery_ReturnsFilenameTextWithNoFolderPattern", () => {
     expect(parseSearchQuery("  mountain  ")).toEqual({
       raw: "mountain",
       filenameText: "mountain",
@@ -18,7 +18,7 @@ describe("search query parsing", () => {
     });
   });
 
-  it("splits a leading quoted folder clause from filename text", () => {
+  it("parseSearchQuery_LeadingQuotedFolderClause_SeparatesFolderPatternFromFilenameText", () => {
     expect(parseSearchQuery('folder:"Alp*" mountain')).toEqual({
       raw: 'folder:"Alp*" mountain',
       filenameText: "mountain",
@@ -36,7 +36,7 @@ describe("search query parsing", () => {
     });
   });
 
-  it("keeps literal text when the clause is not at the start or unclosed", () => {
+  it("parseSearchQuery_MisplacedOrUnclosedClause_KeepsQueryAsLiteralFilenameText", () => {
     expect(parseSearchQuery('mountain folder:"Alp*"')).toEqual({
       raw: 'mountain folder:"Alp*"',
       filenameText: 'mountain folder:"Alp*"',
@@ -49,7 +49,7 @@ describe("search query parsing", () => {
     });
   });
 
-  it("recognises empty input and an empty folder clause as a request error path", () => {
+  it("isSearchActiveInput_EmptyInputAndEmptyFolderClause_RecognisesBothAsRequestErrorPath", () => {
     expect(isSearchActiveInput("   ")).toBe(false);
     expect(isSearchActiveInput("mountain")).toBe(true);
     expect(parseSearchQuery('folder:""')).toEqual({
@@ -63,11 +63,11 @@ describe("search query parsing", () => {
 // Width collapse: keep the destination last, put dropped ancestors behind the
 // overflow trigger, and show every segment when it fits.
 describe("result breadcrumb width fitting", () => {
-  it("keeps every segment when they fit", () => {
+  it("fitTrailSegments_SegmentsFitAvailableWidth_KeepsEverySegment", () => {
     expect(fitTrailSegments([60, 70, 80], 1000)).toBe(3);
   });
 
-  it("collapses from the left and keeps the destination", () => {
+  it("fitTrailSegments_SegmentsExceedAvailableWidth_CollapsesFromLeftKeepingDestination", () => {
     expect(fitTrailSegments([120, 120, 120], 340)).toBe(2);
     expect(fitTrailSegments([120, 120, 120], 230)).toBe(1);
     expect(fitTrailSegments([300], 100)).toBe(1);
