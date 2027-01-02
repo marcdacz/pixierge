@@ -1,7 +1,9 @@
 import { test, expect } from "@playwright/test";
 import { resolve } from "node:path";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
-test("record the fixed Storybook journey", async ({ browser }) => {
+test("RecordStorybookDemo_FixedJourney_CapturesArtifacts", async ({
+  browser,
+}) => {
   test.setTimeout(90000);
   const directory = "../../.devloop/frontend-shell/evidence";
   await mkdir(`${directory}/video`, { recursive: true });

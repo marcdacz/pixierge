@@ -841,7 +841,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Pictures/ })).toBeVisible();
 });
 
-test("switches roots without letting hidden frames change the visible library", async ({
+test("SwitchRoot_DuringHiddenScan_KeepsVisibleLibraryIntact", async ({
   page,
 }) => {
   await expect(
@@ -928,7 +928,7 @@ test("switches roots without letting hidden frames change the visible library", 
   await checkAccessibility(page);
 });
 
-test("picker cancel, overlap and failure are distinct outcomes", async ({
+test("AddFolder_FolderPicker_DistinguishesCancelOverlapAndFailure", async ({
   page,
 }) => {
   await page.getByRole("button", { name: /^Scans/ }).click();
@@ -973,7 +973,7 @@ test("picker cancel, overlap and failure are distinct outcomes", async ({
   ).toBeVisible();
 });
 
-test("cancels one import, keeps committed rows, retries and shows previews", async ({
+test("CancelAndRetryImport_LibraryGrid_KeepsRowsAndRestoresPreviews", async ({
   page,
 }) => {
   const tile = page.getByRole("button", { name: "Open one.png" });
@@ -1009,7 +1009,7 @@ test("cancels one import, keeps committed rows, retries and shows previews", asy
   );
 });
 
-test("no supported images is a distinct, accessible outcome", async ({
+test("AddFolder_UnsupportedImages_ShowsDistinctAccessibleOutcome", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1029,9 +1029,7 @@ test("no supported images is a distinct, accessible outcome", async ({
   await checkAccessibility(page);
 });
 
-test("durable selection keeps file mutations disabled and accessible", async ({
-  page,
-}) => {
+test("SelectAll_FileMutations_StayDisabledAndAccessible", async ({ page }) => {
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await page.getByRole("button", { name: "Select all" }).click();
 
@@ -1053,7 +1051,7 @@ test("durable selection keeps file mutations disabled and accessible", async ({
   ).toBeVisible();
 });
 
-test("a first import into an empty library reveals nested folders lazily", async ({
+test("AddFirstFolder_EmptyLibrary_RevealsNestedFoldersLazily", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1116,7 +1114,7 @@ test("a first import into an empty library reveals nested folders lazily", async
   await checkAccessibility(page);
 });
 
-test("children-only many-folder cards remain bounded and keyboard reachable", async ({
+test("ExpandChildrenOnlyFolder_ManyFolderCards_RemainBoundedAndKeyboardReachable", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1163,7 +1161,7 @@ test("children-only many-folder cards remain bounded and keyboard reachable", as
   await expect(page.getByText("No images in this folder")).toBeVisible();
 });
 
-test("viewer reads durable bytes and terminates on unsupported or unavailable", async ({
+test("OpenImage_ImageViewer_LoadsDurableBytesAndTerminatesWhenUnavailable", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1211,7 +1209,7 @@ test("viewer reads durable bytes and terminates on unsupported or unavailable", 
   await checkAccessibility(page);
 });
 
-test("restores the last selected nested folder after a reload", async ({
+test("ReloadApp_LastSelectedFolder_RestoresNestedSelection", async ({
   page,
 }) => {
   await page.goto(`${APP}?pxfixture=restore`);
@@ -1244,9 +1242,7 @@ test("restores the last selected nested folder after a reload", async ({
   await checkAccessibility(page);
 });
 
-test("falls back to the root when the remembered folder is gone", async ({
-  page,
-}) => {
+test("ReloadApp_MissingRememberedFolder_FallsBackToRoot", async ({ page }) => {
   await page.goto(`${APP}?pxfixture=restore`);
   await page.evaluate(() =>
     localStorage.setItem(
@@ -1274,7 +1270,9 @@ test("falls back to the root when the remembered folder is gone", async ({
   await checkAccessibility(page);
 });
 
-test("discards a malformed remembered folder", async ({ page }) => {
+test("ReloadApp_MalformedRememberedFolder_DiscardsAndOpensRoot", async ({
+  page,
+}) => {
   await page.goto(`${APP}?pxfixture=restore`);
   await page.evaluate(() =>
     localStorage.setItem("pixierge.lastSelectedFolder", "{not-json"),
@@ -1290,7 +1288,7 @@ test("discards a malformed remembered folder", async ({ page }) => {
   ).toBeNull();
 });
 
-test("restores a remembered folder that sits beyond the first page", async ({
+test("ReloadApp_RememberedFolderBeyondFirstPage_RestoresExactFolder", async ({
   page,
 }) => {
   await page.goto(`${APP}?pxfixture=restore-paged`);
@@ -1328,7 +1326,7 @@ test("restores a remembered folder that sits beyond the first page", async ({
   await checkAccessibility(page);
 });
 
-test("a mixed folder lists direct child tiles above its own photos", async ({
+test("OpenMixedFolder_DirectChildTiles_AppearAboveOwnPhotos", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1395,7 +1393,7 @@ test("a mixed folder lists direct child tiles above its own photos", async ({
   await checkAccessibility(page);
 });
 
-test("a newer store schema offers no rebuild action", async ({ page }) => {
+test("OpenApp_NewerStoreSchema_OffersNoRebuildAction", async ({ page }) => {
   await page.goto(`${APP}?pxfixture=newer`);
   await expect(
     page.getByRole("heading", { name: "This library needs a newer Pixierge" }),
@@ -1407,7 +1405,7 @@ test("a newer store schema offers no rebuild action", async ({ page }) => {
   await checkAccessibility(page);
 });
 
-test("an unavailable store keeps an actionable retry", async ({ page }) => {
+test("OpenApp_UnavailableStore_KeepsActionableRetry", async ({ page }) => {
   await page.goto(`${APP}?pxfixture=store-unavailable`);
   await expect(
     page.getByRole("heading", { name: "The library store can’t be opened" }),
@@ -1419,7 +1417,7 @@ test("an unavailable store keeps an actionable retry", async ({ page }) => {
   await expect(page.getByText(/fix the folder permissions/)).toBeVisible();
 });
 
-test("an unfinalised scan says the run was not saved", async ({ page }) => {
+test("AddFolder_UnfinalisedScan_ReportsRunNotSaved", async ({ page }) => {
   await page.evaluate(() => {
     (window as any).__PX__.state.nextAdd = "scan-error";
   });
@@ -1442,7 +1440,7 @@ const DEEP_BEST = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d7108";
 const DEEP_SERIES = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d72001";
 const DEEP_TRIPS = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d7102";
 
-test("navigates an eight-level tree at 320px and keeps expansion across surfaces", async ({
+test("NavigateDeepTree_FolderPopup_KeepsExpansionAcrossSurfaces", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
@@ -1540,7 +1538,7 @@ test("navigates an eight-level tree at 320px and keeps expansion across surfaces
   await checkAccessibility(page);
 });
 
-test("reads a page-sized level with Load more and keeps the loaded rows", async ({
+test("LoadMoreFolders_PageSizedSidebarLevel_KeepsLoadedRows", async ({
   page,
 }) => {
   await page.goto(`${APP}?pxfixture=deep`);
@@ -1575,7 +1573,7 @@ test("reads a page-sized level with Load more and keeps the loaded rows", async 
   ).toHaveAttribute("aria-current", "page");
 });
 
-test("a superseded child read cannot replace the current folder's error", async ({
+test("RetryFailedFolder_SupersededChildRead_CannotReplaceCurrentError", async ({
   page,
 }) => {
   await page.goto(`${APP}?pxfixture=deep`);
@@ -1624,7 +1622,7 @@ test("a superseded child read cannot replace the current folder's error", async 
   await checkAccessibility(page);
 });
 
-test("compact keyboard activation keeps focus and Media returns to the root", async ({
+test("ActivateFolderWithKeyboard_CompactPopup_KeepsFocusAndRootReturn", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
@@ -1693,7 +1691,7 @@ test("compact keyboard activation keeps focus and Media returns to the root", as
   await checkAccessibility(page);
 });
 
-test("desktop sidebar collapse and restore keep keyboard focus in both themes", async ({
+test("ToggleSidebarCollapse_DesktopSidebar_KeepsKeyboardFocusInBothThemes", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1024, height: 800 });

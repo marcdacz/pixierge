@@ -4,9 +4,7 @@ import { checkAccessibility } from "../support/accessibility";
 const app =
   process.env.PX_APP_URL ??
   `http://127.0.0.1:${process.env.PX_APP_PORT ?? "5174"}`;
-test("app starts empty without sample fixtures and toggles/persists its theme", async ({
-  page,
-}) => {
+test("LaunchApp_EmptyLibrary_TogglesAndPersistsTheme", async ({ page }) => {
   const photoRequests: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes("/photos/")) photoRequests.push(request.url());
@@ -48,7 +46,7 @@ test("app starts empty without sample fixtures and toggles/persists its theme", 
   await page.keyboard.press("Escape");
   expect(photoRequests).toEqual([]);
 });
-test("local folder, viewer and selection remain intact across theme changes", async ({
+test("SwitchTheme_LocalLibrary_KeepsViewerAndSelectionIntact", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -91,7 +89,7 @@ test("local folder, viewer and selection remain intact across theme changes", as
   await checkAccessibility(page);
   expect(errors).toEqual([]);
 });
-test("mobile theme control stays beside notifications at 320px", async ({
+test("ToggleTheme_MobileHeader_StaysBesideNotificationsAt320px", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -122,7 +120,7 @@ test("mobile theme control stays beside notifications at 320px", async ({
   ).toBe(true);
   await context.close();
 });
-test("Storybook uses the shared theme toggle without losing selection or folder", async ({
+test("SwitchTheme_StorybookStories_PreserveSelectionAndFolder", async ({
   page,
 }) => {
   await page.goto(
