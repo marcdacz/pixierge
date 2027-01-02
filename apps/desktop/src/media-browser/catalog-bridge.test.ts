@@ -98,7 +98,7 @@ function fakeTransport(
 }
 
 describe("scoped search bridge", () => {
-  it("sends the approved search_items payload and returns folder trails", async () => {
+  it("searchItems_WithApprovedFilters_SendsSearchItemsPayloadAndReturnsFolderTrails", async () => {
     const invoke = vi.fn(async () => ({
       items: [
         {
@@ -148,7 +148,7 @@ describe("scoped search bridge", () => {
     expect(page.items[0].id).toBe("0193b1a4-6e55-7085-8266-708192a3b4c5");
   });
 
-  it("omits no filter as null and uses the contract default page size", async () => {
+  it("searchItems_WithoutOptionalFilters_OmitsThemAsNullAndUsesDefaultPageSize", async () => {
     const invoke = vi.fn(async () => ({
       items: [],
       nextCursor: null,
@@ -173,7 +173,7 @@ describe("scoped search bridge", () => {
     });
   });
 
-  it("sends the approved locate_catalog_item payload and returns adjacent window fields", async () => {
+  it("locateCatalogItem_WithSearchRequest_SendsApprovedPayloadAndReturnsAdjacentWindowFields", async () => {
     const invoke = vi.fn(async () => ({
       found: true,
       items: [
@@ -229,7 +229,7 @@ describe("scoped search bridge", () => {
     ).toBe("Pictures");
   });
 
-  it("surfaces a typed STALE_CURSOR rejection unchanged", async () => {
+  it("searchItems_WhenTransportRejectsStaleCursor_SurfacesTypedRejectionUnchanged", async () => {
     const invoke = vi.fn(async () => {
       throw {
         code: "STALE_CURSOR",
@@ -256,7 +256,7 @@ describe("scoped search bridge", () => {
 });
 
 describe("scan envelopes", () => {
-  it("buffers a frame that beats its own invoke, then replays it in order", () => {
+  it("receive_ForFrameBeforeJobRegistration_BuffersFrameAndReplaysInOrderOnRegisterStarted", () => {
     const registry = new ScanRegistry();
     const seen: number[] = [];
     registry.subscribe((job) => seen.push(job.lastSeq));
@@ -268,7 +268,7 @@ describe("scan envelopes", () => {
     expect(registry.jobForSource("source-1")?.jobId).toBe("job-1");
   });
 
-  it("ignores duplicate and backwards frames", () => {
+  it("receive_WhenFramesAreDuplicateOrBackwards_IgnoresThem", () => {
     const registry = new ScanRegistry();
     let calls = 0;
     registry.subscribe(() => calls++);
@@ -280,7 +280,7 @@ describe("scan envelopes", () => {
     expect(registry.job("job-1")?.lastSeq).toBe(2);
   });
 
-  it("marks a gap stale and accepts exactly one terminal message", () => {
+  it("receive_WhenSequenceHasGapAndExtraTerminals_MarksJobStaleAndAcceptsOnlyFirstTerminal", () => {
     const registry = new ScanRegistry();
     registry.registerStarted(started());
     registry.receive(frame(4));
@@ -301,7 +301,7 @@ describe("scan envelopes", () => {
     expect(job.error).toBeUndefined();
   });
 
-  it("never applies one library's frames to another", () => {
+  it("receive_WhenFramesTargetAnotherSource_NeverAppliesThemToOtherJobs", () => {
     const registry = new ScanRegistry();
     registry.registerStarted(started());
     registry.receive(frame(2, "job-2", "source-2"));
@@ -310,7 +310,7 @@ describe("scan envelopes", () => {
     expect(registry.job("job-2")?.lastSeq).toBe(2);
   });
 
-  it("rejects malformed envelopes", () => {
+  it("parseScanEnvelope_WithMalformedInput_ReturnsNull", () => {
     expect(parseScanEnvelope(null)).toBeNull();
     expect(parseScanEnvelope({})).toBeNull();
     expect(parseScanEnvelope(frame(1))).toBeNull();
@@ -322,7 +322,7 @@ describe("scan envelopes", () => {
 });
 
 describe("bridge", () => {
-  it("refuses to invoke without a document token", async () => {
+  it("catalogStatus_WithoutDocumentToken_RejectsWithSourceExpiredAndNeverInvokes", async () => {
     const invoke = vi.fn();
     const bridge = createCatalogBridge(fakeTransport(invoke), () => null);
     await expect(bridge.catalogStatus()).rejects.toMatchObject({
@@ -331,7 +331,7 @@ describe("bridge", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("adds the token and returns payloads unchanged", async () => {
+  it("catalogStatus_WithDocumentToken_AddsTokenAndReturnsPayloadUnchanged", async () => {
     const invoke = vi.fn(async () => ({
       status: "ok",
       store: { state: "ready", schemaVersion: 1 },
@@ -346,7 +346,7 @@ describe("bridge", () => {
     });
   });
 
-  it("keeps the approved rejection envelope intact", async () => {
+  it("addLibrary_WhenSourceOverlaps_ReturnsCatalogErrorWithConflictIntact", async () => {
     const invoke = vi.fn(async () => {
       throw {
         code: "SOURCE_OVERLAPS",
@@ -367,7 +367,7 @@ describe("bridge", () => {
     expect(error.retryable).toBe(false);
   });
 
-  it("installs the listeners once, before the first scan can exist", async () => {
+  it("ready_WhenCalledMultipleTimes_InstallsScanListenersOnceBeforeFirstScan", async () => {
     const listen = vi.fn<Transport["listen"]>(async () => () => {});
     const invoke = vi.fn(async (command: string) =>
       command === "scan_source" ? started() : {},
@@ -389,7 +389,7 @@ describe("bridge", () => {
     expect(bridge.registry.job("job-1")?.lastSeq).toBe(1);
   });
 
-  it("returns preview bytes and refuses a non-byte reply", async () => {
+  it("readPreview_WithValidAndInvalidReplies_ReturnsBufferOrRejectsBridgeError", async () => {
     const bytes = new Uint8Array([1, 2, 3]).buffer;
     const bridge = createCatalogBridge(
       fakeTransport(vi.fn(async () => bytes)),
@@ -418,14 +418,14 @@ describe("startup restore", () => {
     };
   }
 
-  it("prefers the remembered library, then the first root", () => {
+  it("chooseStartupRoot_WithRememberedStaleAndEmptyRoots_PrefersRememberedThenFirstRoot", () => {
     const roots = [root(), root({ sourceId: "source-2" })];
     expect(chooseStartupRoot(roots, "source-2")?.sourceId).toBe("source-2");
     expect(chooseStartupRoot(roots, "stale")?.sourceId).toBe("source-1");
     expect(chooseStartupRoot([], "source-2")).toBeNull();
   });
 
-  it("reads, writes and clears the preference without throwing", () => {
+  it("rememberSourceId_ReadWriteClearCycle_NeverThrowsWithRestrictedStorage", () => {
     const store = storage();
     expect(readRememberedSourceId(store)).toBeNull();
     rememberSourceId("source-2", store);
@@ -451,7 +451,7 @@ describe("startup restore", () => {
 });
 
 describe("catalog payload mapping", () => {
-  it("builds the library from ids and counts only", () => {
+  it("toLibrary_WithFoldersAndItems_BuiltFromIdsAndCountsOnly", () => {
     const library = toLibrary(
       root(),
       [
@@ -504,7 +504,7 @@ describe("remembered folder preference", () => {
   const ancestor = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e62";
   const encode = (value: unknown) => JSON.stringify(value);
 
-  it("accepts catalog ids with a short ancestor chain", () => {
+  it("parseRememberedFolder_WithValidIdsAndShortAncestorChain_ReturnsRememberedFolder", () => {
     expect(
       parseRememberedFolder(
         encode({ sourceId, folderId, ancestors: [ancestor] }),
@@ -512,7 +512,7 @@ describe("remembered folder preference", () => {
     ).toEqual({ sourceId, folderId, ancestors: [ancestor] });
   });
 
-  it("rejects paths, malformed JSON and non-id values", () => {
+  it("parseRememberedFolder_WithPathMalformedJsonOrNonIdValues_ReturnsNull", () => {
     expect(parseRememberedFolder("{oops")).toBeNull();
     expect(parseRememberedFolder(encode("source"))).toBeNull();
     expect(
@@ -532,7 +532,7 @@ describe("remembered folder preference", () => {
     ).toBeNull();
   });
 
-  it("rejects duplicate or over-deep chains", () => {
+  it("parseRememberedFolder_WithDuplicateOrOverDeepAncestors_ReturnsNull", () => {
     expect(
       parseRememberedFolder(
         encode({ sourceId, folderId, ancestors: [ancestor, ancestor] }),
@@ -550,7 +550,7 @@ describe("remembered folder preference", () => {
 });
 
 describe("job ordering", () => {
-  it("reports the newest job for a source", () => {
+  it("jobForSource_WhenMultipleJobsRegistered_ReportsNewestJob", () => {
     const registry = new ScanRegistry();
     registry.registerStarted(started({ jobId: "job-old" }));
     registry.registerStarted(started({ jobId: "job-new" }));
@@ -559,7 +559,7 @@ describe("job ordering", () => {
 });
 
 describe("malformed envelope handling", () => {
-  it("ignores null, numeric and string envelopes without throwing", () => {
+  it("receive_WithNullNumericOrStringEnvelopes_IgnoresThemWithoutThrowing", () => {
     const registry = new ScanRegistry();
     let calls = 0;
     registry.subscribe(() => calls++);
@@ -573,7 +573,7 @@ describe("malformed envelope handling", () => {
     expect(calls).toBe(0);
   });
 
-  it("buffers early envelopes up to 64, then replays in seq order", () => {
+  it("receive_WithEarlyFramesBeforeRegistration_BuffersUpToLimitAndReplaysInSeqOrder", () => {
     const registry = new ScanRegistry();
     const seenJobs: string[] = [];
     registry.subscribe((job) => seenJobs.push(job.jobId));
@@ -592,7 +592,7 @@ describe("malformed envelope handling", () => {
     expect(seenJobs[seenJobs.length - 1]).toBe("job-9");
   });
 
-  it("clear() empties both jobs and early buffer", () => {
+  it("clear_AfterJobsAndEarlyEnvelopes_EmptiesJobsAndEarlyBuffer", () => {
     const registry = new ScanRegistry();
 
     // Add early envelope
@@ -616,7 +616,7 @@ describe("malformed envelope handling", () => {
 });
 
 describe("bridge error mapping", () => {
-  it("maps invoke rejection to BRIDGE_ERROR with message", async () => {
+  it("catalogStatus_WhenInvokeThrowsError_MapsToBridgeErrorWithMessage", async () => {
     const invoke = vi.fn(async () => {
       throw new Error("boom");
     });
@@ -628,7 +628,7 @@ describe("bridge error mapping", () => {
     expect(error.message).toBe("boom");
   });
 
-  it("maps plain string rejection to default message", async () => {
+  it("catalogStatus_WhenInvokeThrowsPlainString_MapsToBridgeErrorWithDefaultMessage", async () => {
     const invoke = vi.fn(async () => {
       throw "plain string";
     });
@@ -642,7 +642,7 @@ describe("bridge error mapping", () => {
 });
 
 describe("storage helpers with throwing storage", () => {
-  it("returns null/false when storage.getItem throws", () => {
+  it("readRememberedFolder_WhenStorageGetItemThrows_ReturnsNullAndFalseDefaults", () => {
     const throwingStorage = {
       getItem: () => {
         throw new Error("storage denied");
@@ -658,7 +658,7 @@ describe("storage helpers with throwing storage", () => {
 });
 
 describe("parseRememberedFolder validation", () => {
-  it("rejects non-UUID folderId", () => {
+  it("parseRememberedFolder_WithNonUuidFolderId_ReturnsNull", () => {
     const result = parseRememberedFolder(
       JSON.stringify({
         sourceId: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e61",
@@ -669,7 +669,7 @@ describe("parseRememberedFolder validation", () => {
     expect(result).toBeNull();
   });
 
-  it("rejects bad ancestors", () => {
+  it("parseRememberedFolder_WithNonUuidAncestorEntries_ReturnsNull", () => {
     const result = parseRememberedFolder(
       JSON.stringify({
         sourceId: "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e61",
@@ -682,7 +682,7 @@ describe("parseRememberedFolder validation", () => {
 });
 
 describe("bridge command invocations", () => {
-  it("listMoreItems invokes list_items with folderId, limit:500, cursor", async () => {
+  it("listMoreItems_WithFolderIdAndCursor_SendsListItemsWithLimitFiveHundred", async () => {
     const invoke = vi.fn(async () => ({
       items: [],
       nextCursor: null,
@@ -701,7 +701,7 @@ describe("bridge command invocations", () => {
     });
   });
 
-  it("rebuildCatalog invokes rebuild_catalog with confirm:REBUILD", async () => {
+  it("rebuildCatalog_WhenCalled_SendsRebuildCatalogWithConfirmRebuild", async () => {
     const invoke = vi.fn(async () => ({
       status: "rebuilt" as const,
       backupFileName: "backup.db",
@@ -718,7 +718,7 @@ describe("bridge command invocations", () => {
     });
   });
 
-  it("handles localStorage throwing when accessed", () => {
+  it("readRememberedFolder_WhenDefaultLocalStorageAccessThrows_ReturnsNullAndFalseDefaults", () => {
     // Mock localStorage to throw when accessed (covers defaultStorage error path)
     const originalLocalStorage = globalThis.localStorage;
     Object.defineProperty(globalThis, "localStorage", {
