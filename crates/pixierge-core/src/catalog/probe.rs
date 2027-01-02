@@ -168,7 +168,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canonicalises_aliases_without_resolving_symlinks() {
+    fn probe_canonicalises_aliases_without_resolving_symlinks() {
         assert_eq!(
             canonical_root("/tmp//Pictures").as_deref(),
             Some("/tmp/Pictures")
