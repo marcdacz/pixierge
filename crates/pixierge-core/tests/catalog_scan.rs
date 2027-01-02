@@ -287,7 +287,7 @@ fn create_deep(root: &Path, depth: usize) -> PathBuf {
 // ------------------------------------------------------------------ AC01 ---
 
 #[test]
-fn scan_preserves_nested_parentage_and_repeated_filenames() {
+fn scan_source_nested_tree_with_duplicate_names_preserves_parentage() {
     let temp = TempDir::new("scan-nested");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -409,7 +409,7 @@ fn scan_preserves_nested_parentage_and_repeated_filenames() {
 }
 
 #[test]
-fn rescan_is_idempotent_and_keeps_identities() {
+fn scan_source_rescan_after_changes_keeps_item_identities() {
     let temp = TempDir::new("scan-rescan");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -459,7 +459,7 @@ fn rescan_is_idempotent_and_keeps_identities() {
 }
 
 #[test]
-fn uppercase_and_raw_extensions_are_indexed_under_the_lowercased_extension() {
+fn scan_source_uppercase_and_raw_extensions_index_under_lowercased_extension() {
     let temp = TempDir::new("scan-extensions");
     let root = temp.path().join("Extensions");
     std::fs::create_dir_all(root.join("raw")).unwrap();
@@ -488,7 +488,7 @@ fn uppercase_and_raw_extensions_are_indexed_under_the_lowercased_extension() {
 // ------------------------------------------------------------------ AC02 ---
 
 #[test]
-fn unsupported_extensions_are_counted_but_never_stored() {
+fn scan_source_unsupported_extensions_counted_but_never_stored() {
     let temp = TempDir::new("scan-unsupported");
     let root = temp.path().join("Mixed");
     std::fs::create_dir_all(&root).unwrap();
@@ -524,7 +524,7 @@ fn unsupported_extensions_are_counted_but_never_stored() {
 }
 
 #[test]
-fn unreadable_directory_makes_the_run_partial_without_aborting() {
+fn scan_source_unreadable_directory_reports_scan_partial() {
     let temp = TempDir::new("scan-unreadable");
     let root = temp.path().join("Guarded");
     std::fs::create_dir_all(root.join("Private")).unwrap();
@@ -568,7 +568,7 @@ fn unreadable_directory_makes_the_run_partial_without_aborting() {
 }
 
 #[test]
-fn symlinks_and_cycles_are_never_followed() {
+fn scan_source_symlinks_and_cycles_are_never_followed() {
     let temp = TempDir::new("scan-symlinks");
     let outside = temp.path().join("outside");
     let root = temp.path().join("Links");
@@ -609,7 +609,7 @@ fn symlinks_and_cycles_are_never_followed() {
 }
 
 #[test]
-fn revoked_root_mid_scan_fails_instead_of_reporting_success() {
+fn scan_source_root_revoked_mid_scan_fails_source_unavailable() {
     let temp = TempDir::new("scan-revoked");
     // 300 files span more than one directory page, so the move lands before a
     // page that must re-resolve the root.
@@ -657,7 +657,7 @@ fn revoked_root_mid_scan_fails_instead_of_reporting_success() {
 }
 
 #[test]
-fn root_moved_after_the_last_commit_is_not_a_success() {
+fn scan_source_root_moved_after_last_commit_fails_source_unavailable() {
     let temp = TempDir::new("scan-terminal-revoke");
     let root = temp.path().join("Last");
     std::fs::create_dir_all(&root).unwrap();
@@ -696,7 +696,7 @@ fn root_moved_after_the_last_commit_is_not_a_success() {
 }
 
 #[test]
-fn permission_loss_mid_scan_reports_source_unavailable() {
+fn scan_source_permission_loss_mid_scan_fails_source_unavailable() {
     let temp = TempDir::new("scan-permission-loss");
     let root = temp.path().join("Guarded");
     std::fs::create_dir_all(&root).unwrap();
@@ -735,7 +735,7 @@ fn permission_loss_mid_scan_reports_source_unavailable() {
 }
 
 #[test]
-fn a_descendant_moved_outside_the_root_fails_the_run() {
+fn scan_source_descendant_moved_outside_root_fails_source_unavailable() {
     let temp = TempDir::new("scan-descendant-move");
     let root = temp.path().join("Root");
     let sub = root.join("Sub");
@@ -781,7 +781,7 @@ fn a_descendant_moved_outside_the_root_fails_the_run() {
 // ------------------------------------------------------------------ AC03 ---
 
 #[test]
-fn progress_reports_distinct_discovery_and_commit_phases() {
+fn scan_source_batched_scan_reports_distinct_progress_phases() {
     let temp = TempDir::new("scan-phases");
     let bulk = create_bulk(temp.path(), 250);
     let service = CatalogService::open(temp.store_path());
@@ -851,7 +851,7 @@ fn progress_reports_distinct_discovery_and_commit_phases() {
 }
 
 #[test]
-fn payloads_never_carry_names_paths_or_file_bytes() {
+fn scan_source_payloads_never_carry_names_paths_or_file_bytes() {
     let temp = TempDir::new("scan-payload");
     let bulk = create_layout(temp.path(), 10, 10);
     let service = CatalogService::open(temp.store_path());
@@ -889,7 +889,7 @@ fn payloads_never_carry_names_paths_or_file_bytes() {
 // ------------------------------------------------------------------ AC04 ---
 
 #[test]
-fn cancel_before_commit_leaves_no_rows() {
+fn cancel_scan_before_commit_leaves_no_rows() {
     let temp = TempDir::new("scan-cancel-early");
     let bulk = create_bulk(temp.path(), 250);
     let service = Arc::new(CatalogService::open(temp.store_path()));
@@ -938,7 +938,7 @@ fn cancel_before_commit_leaves_no_rows() {
 }
 
 #[test]
-fn cancel_after_a_commit_keeps_only_that_batch() {
+fn cancel_scan_after_commit_keeps_only_committed_batch() {
     let temp = TempDir::new("scan-cancel-late");
     let bulk = create_bulk(temp.path(), 250);
     let service = Arc::new(CatalogService::open(temp.store_path()));
@@ -990,7 +990,7 @@ fn cancel_after_a_commit_keeps_only_that_batch() {
 }
 
 #[test]
-fn supersession_never_publishes_the_earlier_run() {
+fn begin_scan_concurrent_run_cancels_paused_run_as_superseded() {
     let temp = TempDir::new("scan-supersede");
     let bulk = create_bulk(temp.path(), 250);
     let service = Arc::new(CatalogService::open(temp.store_path()));
@@ -1050,7 +1050,7 @@ fn supersession_never_publishes_the_earlier_run() {
 }
 
 #[test]
-fn starting_and_cancelling_one_source_never_touches_another() {
+fn cancel_scan_concurrent_source_jobs_stay_isolated() {
     let temp = TempDir::new("scan-isolation");
     let pictures = create_pictures(temp.path());
     let books = create_books(temp.path());
@@ -1105,7 +1105,7 @@ fn starting_and_cancelling_one_source_never_touches_another() {
 }
 
 #[test]
-fn scan_commands_validate_token_source_and_batch_size() {
+fn scan_source_invalid_token_source_and_batch_size_rejected() {
     let temp = TempDir::new("scan-validation");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -1154,7 +1154,7 @@ fn scan_commands_validate_token_source_and_batch_size() {
 }
 
 #[test]
-fn subtree_scan_limits_the_walk_to_one_branch() {
+fn scan_source_subtree_id_limits_walk_to_one_branch() {
     let temp = TempDir::new("scan-subtree");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -1208,7 +1208,7 @@ fn subtree_scan_limits_the_walk_to_one_branch() {
 // ------------------------------------------------------------------ AC05 ---
 
 #[test]
-fn batches_and_memory_stay_within_the_configured_bounds() {
+fn scan_source_bulk_and_deep_sources_stay_within_configured_bounds() {
     let temp = TempDir::new("scan-bounds");
     let bulk = create_layout(temp.path(), 40, 25);
     let deep = create_deep(temp.path(), 30);
@@ -1273,7 +1273,7 @@ fn batches_and_memory_stay_within_the_configured_bounds() {
 }
 
 #[test]
-fn skip_only_source_persists_tail_accounting() {
+fn scan_source_all_files_skipped_persists_tail_accounting() {
     // Nothing is indexable, so no batch ever forms; the seen count must still be
     // persisted, without spending a revision step.
     let temp = TempDir::new("scan-skip-only");
@@ -1318,7 +1318,7 @@ fn skip_only_source_persists_tail_accounting() {
 }
 
 #[test]
-fn a_failed_write_rolls_back_the_whole_batch() {
+fn scan_source_failed_write_rolls_back_batch_store_unavailable() {
     let temp = TempDir::new("scan-rollback");
     let root = temp.path().join("Rollback");
     std::fs::create_dir_all(&root).unwrap();
@@ -1359,7 +1359,7 @@ fn a_failed_write_rolls_back_the_whole_batch() {
 }
 
 #[test]
-fn cancel_command_distinguishes_live_repeat_unknown_and_finished() {
+fn cancel_scan_live_repeat_unknown_and_finished_jobs_report_status() {
     let temp = TempDir::new("scan-cancel-command");
     let pictures = create_pictures(temp.path());
     let books = create_books(temp.path());
@@ -1412,7 +1412,7 @@ fn cancel_command_distinguishes_live_repeat_unknown_and_finished() {
 }
 
 #[test]
-fn a_clock_change_cannot_make_an_older_run_latest() {
+fn begin_scan_backward_clock_change_keeps_newer_run_latest() {
     let temp = TempDir::new("scan-clock");
     let bulk = create_bulk(temp.path(), 10);
     let service = CatalogService::open(temp.store_path());
@@ -1452,7 +1452,7 @@ fn a_clock_change_cannot_make_an_older_run_latest() {
 }
 
 #[test]
-fn deep_tree_below_the_path_budget_indexes_in_full() {
+fn scan_source_deep_tree_below_path_budget_indexes_in_full() {
     // 70 levels of `level-XX` is 629 bytes of relative path: the old 64-level
     // cap would have stopped at 64, so this is the regression for that cap.
     let temp = TempDir::new("scan-deep-ok");
@@ -1479,7 +1479,7 @@ fn deep_tree_below_the_path_budget_indexes_in_full() {
 }
 
 #[test]
-fn path_budget_stops_at_the_boundary_and_is_reported() {
+fn scan_source_path_budget_stops_at_boundary_and_is_reported() {
     // "segment-NNNN" is 12 bytes; each level adds 13. Depth 69 is 896 bytes, so
     // its children are exactly at the boundary: "abc" gives 900 (allowed) and
     // "abcd" gives 901 (refused). The chain's own depth-70 directory (909) is
@@ -1535,7 +1535,7 @@ fn path_budget_stops_at_the_boundary_and_is_reported() {
 }
 
 #[test]
-fn loop_guard_stops_a_single_character_chain() {
+fn scan_source_single_character_chain_is_stopped_by_loop_guard() {
     // A 300-level chain of one-character names stays inside the 900-byte
     // budget, so the pure loop guard at 256 levels is what stops it.
     ensure_descriptor_headroom();
@@ -1555,7 +1555,7 @@ fn loop_guard_stops_a_single_character_chain() {
 }
 
 #[test]
-fn partial_reasons_name_each_cause_separately() {
+fn scan_source_unreadable_and_path_limited_reasons_named_separately() {
     // One unreadable directory and one path over budget in the same source:
     // both must be named, so neither bucket hides the other.
     let temp = TempDir::new("scan-partial-causes");
@@ -1587,7 +1587,7 @@ fn partial_reasons_name_each_cause_separately() {
 }
 
 #[test]
-fn hard_linked_images_are_skipped_and_counted() {
+fn scan_source_hard_linked_images_are_skipped_and_counted() {
     let temp = TempDir::new("scan-hardlinks");
     let root = temp.path().join("Links");
     std::fs::create_dir_all(&root).unwrap();
@@ -1625,7 +1625,7 @@ fn hard_linked_images_are_skipped_and_counted() {
 // ------------------------------------------------------- round three ---
 
 #[test]
-fn cancel_after_a_completed_run_is_not_running() {
+fn cancel_scan_after_completed_run_reports_not_running() {
     let temp = TempDir::new("scan-cancel-completed");
     let books = create_books(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -1646,7 +1646,7 @@ fn cancel_after_a_completed_run_is_not_running() {
 }
 
 #[test]
-fn cancel_checks_the_run_row_not_just_the_registry() {
+fn cancel_scan_finalized_run_row_reports_not_running() {
     let temp = TempDir::new("scan-cancel-row");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -1685,7 +1685,7 @@ fn cancel_checks_the_run_row_not_just_the_registry() {
 }
 
 #[test]
-fn retained_directory_replaced_by_a_symlink_is_source_unavailable() {
+fn scan_source_directory_replaced_by_symlink_fails_source_unavailable() {
     let temp = TempDir::new("scan-replace-symlink");
     let root = temp.path().join("Root");
     let sub = root.join("Sub");
@@ -1729,7 +1729,7 @@ fn retained_directory_replaced_by_a_symlink_is_source_unavailable() {
 }
 
 #[test]
-fn many_sibling_directories_keep_tracked_identities_bounded() {
+fn scan_source_many_sibling_directories_keep_identities_bounded() {
     let temp = TempDir::new("scan-siblings");
     let root = temp.path().join("Root");
     std::fs::create_dir_all(&root).unwrap();
@@ -1766,7 +1766,7 @@ fn many_sibling_directories_keep_tracked_identities_bounded() {
 }
 
 #[test]
-fn a_move_between_discovery_and_commit_fails_the_run() {
+fn scan_source_move_between_discovery_and_commit_fails_source_unavailable() {
     let temp = TempDir::new("scan-discovery-move");
     let root = temp.path().join("Root");
     let sub = root.join("Sub");
