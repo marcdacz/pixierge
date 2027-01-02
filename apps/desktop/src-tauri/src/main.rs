@@ -804,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn search_items_request_uses_the_approved_camel_case_wire_shape() {
+    fn search_items_request_builds_approved_camel_case_wire_shape() {
         let request = search_items_request(
             "d-7f3a9c".to_owned(),
             "0193b1a2-3b22-7d42-9f33-4d5e6f708192".to_owned(),
@@ -839,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn search_items_command_reports_the_approved_success_shape() {
+    fn search_items_success_payload_serializes_to_approved_shape() {
         use pixierge_core::catalog::payload::{FolderTrailSegment, SearchItems};
         let payload = SearchItems {
             items: Vec::new(),
@@ -862,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn search_items_invoke_returns_the_approved_invalid_request_envelope_for_bad_limits() {
+    fn search_items_invoke_with_invalid_limits_returns_invalid_request_envelope() {
         let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
         for limit in [
             serde_json::json!(-1),
@@ -888,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn search_items_invoke_refuses_missing_and_wrong_tokens_before_the_store() {
+    fn search_items_invoke_with_missing_or_stale_token_refuses_before_store() {
         let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
         for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
             let error = invoke_search(
@@ -918,7 +918,7 @@ mod tests {
     }
 
     #[test]
-    fn search_items_invoke_maps_malformed_filters_to_invalid_request() {
+    fn search_items_invoke_with_malformed_filters_returns_invalid_request() {
         let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
         let error = invoke_search(
             test_state("d-doc"),
@@ -936,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn search_items_invoke_returns_stale_cursor_envelope_for_an_old_page() {
+    fn search_items_invoke_with_old_page_cursor_returns_stale_cursor_envelope() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-ipc-search-{}", std::process::id()));
@@ -1019,7 +1019,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_catalog_item_request_and_success_shape_match_the_approved_contract() {
+    fn locate_catalog_item_request_builds_approved_contract_shapes() {
         let request = locate_catalog_item_request(
             "d-7f3a9c".to_owned(),
             Some(serde_json::json!("0193b1a2-3b22-7d42-9f33-4d5e6f708192")),
@@ -1069,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_catalog_item_invoke_maps_malformed_requests_and_tokens() {
+    fn locate_catalog_item_invoke_with_malformed_requests_or_stale_token_returns_error_envelope() {
         let valid = "0193b1a2-3b22-7d42-9f33-4d5e6f708192";
         let item = "0193b1a2-3b22-7d42-9f33-4d5e6f708193";
         for (body, expected) in [
@@ -1118,7 +1118,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_catalog_item_invoke_returns_stale_cursor_envelope_for_an_old_window() {
+    fn locate_catalog_item_invoke_with_old_window_cursor_returns_stale_cursor_envelope() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-ipc-locate-{}", std::process::id()));
@@ -1277,7 +1277,7 @@ mod tests {
     }
 
     #[test]
-    fn instance_guard_excludes_second_owner_and_recovers_after_exit() {
+    fn try_instance_lock_excludes_second_owner_and_recovers_after_exit() {
         let path = std::env::temp_dir().join(format!("pixierge-lock-test-{}", std::process::id()));
         let open = || {
             std::fs::OpenOptions::new()
@@ -1298,7 +1298,7 @@ mod tests {
     }
 
     #[test]
-    fn navigation_stays_with_bundled_or_development_origin() {
+    fn is_allowed_navigation_permits_bundled_and_development_origins_only() {
         let allowed = |url: &str, dev| is_allowed_navigation(&url.parse().unwrap(), dev);
         assert!(allowed("tauri://localhost/", false));
         assert!(allowed("http://127.0.0.1:5173/", true));
@@ -1309,7 +1309,7 @@ mod tests {
     }
 
     #[test]
-    fn document_tokens_are_validated_before_any_side_effect() {
+    fn require_token_rejects_invalid_tokens_before_side_effects() {
         assert_eq!(
             require_token(Some("d-7f3a9c".to_owned())).unwrap(),
             "d-7f3a9c"
@@ -1323,7 +1323,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_pick_invalidates_an_old_confirmation() {
+    fn replacement_cache_new_pick_invalidates_old_confirmation() {
         let cache = ReplacementCache::new();
         cache.store(
             "candidate".to_owned(),
@@ -1335,7 +1335,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_token_never_reaches_the_picker_and_keeps_candidates() {
+    fn prepare_fresh_pick_with_stale_token_refuses_picker_and_keeps_candidates() {
         let cache = ReplacementCache::new();
         cache.store(
             "candidate".to_owned(),
@@ -1354,7 +1354,7 @@ mod tests {
     }
 
     #[test]
-    fn command_path_rejects_a_stale_pick_without_opening_the_panel() {
+    fn add_library_with_stale_token_rejects_pick_without_opening_panel() {
         let state = test_state("d-new");
         state.replacements.store(
             "candidate".to_owned(),
@@ -1384,7 +1384,7 @@ mod tests {
     }
 
     #[test]
-    fn command_path_cancels_a_fresh_pick_and_invalidates_the_old_confirmation() {
+    fn add_library_with_cancelled_fresh_pick_invalidates_old_confirmation() {
         let state = test_state("d-doc");
         state.replacements.store(
             "candidate".to_owned(),
@@ -1421,7 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_status_rejects_missing_and_blank_tokens_before_store() {
+    fn catalog_status_invoke_with_missing_or_blank_token_rejects_before_store() {
         for token in [
             serde_json::json!(null),
             serde_json::json!(""),
@@ -1439,7 +1439,7 @@ mod tests {
     }
 
     #[test]
-    fn list_folders_rejects_missing_and_stale_tokens_before_store() {
+    fn list_folders_invoke_with_missing_or_stale_token_rejects_before_store() {
         for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
             let error = invoke_command(
                 test_state("d-doc"),
@@ -1469,7 +1469,7 @@ mod tests {
     }
 
     #[test]
-    fn list_items_rejects_missing_and_stale_tokens_before_store() {
+    fn list_items_invoke_with_missing_or_stale_token_rejects_before_store() {
         for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
             let error = invoke_command(
                 test_state("d-doc"),
@@ -1487,7 +1487,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_scan_rejects_missing_and_stale_tokens_before_store() {
+    fn cancel_scan_invoke_with_missing_or_stale_token_rejects_before_store() {
         for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
             let error = invoke_command(
                 test_state("d-doc"),
@@ -1503,7 +1503,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_catalog_rejects_missing_and_stale_tokens_before_store() {
+    fn rebuild_catalog_invoke_with_missing_or_stale_token_rejects_before_store() {
         for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
             let error = invoke_command(
                 test_state("d-doc"),
@@ -1519,7 +1519,7 @@ mod tests {
     }
 
     #[test]
-    fn read_preview_rejects_missing_and_stale_tokens_before_store() {
+    fn read_preview_invoke_with_missing_or_stale_token_rejects_before_store() {
         for token in [serde_json::json!(""), serde_json::json!("d-wrong")] {
             let error = invoke_command(
                 test_state("d-doc"),
@@ -1535,7 +1535,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_status_returns_store_shape_for_unavailable_service() {
+    fn catalog_status_invoke_with_unavailable_service_returns_store_shape() {
         let value = invoke_command(
             test_state("d-doc"),
             "catalog_status",
@@ -1555,7 +1555,7 @@ mod tests {
     }
 
     #[test]
-    fn list_folders_returns_approved_payload_shape_for_valid_source() {
+    fn list_folders_invoke_with_valid_source_returns_approved_payload_shape() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-ipc-listfolders-{}", std::process::id()));
@@ -1622,7 +1622,7 @@ mod tests {
     }
 
     #[test]
-    fn list_items_returns_approved_payload_shape_for_valid_folder() {
+    fn list_items_invoke_with_valid_folder_returns_approved_payload_shape() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-ipc-listitems-{}", std::process::id()));
@@ -1691,7 +1691,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_scan_unknown_job_returns_not_running_shape() {
+    fn cancel_scan_invoke_with_unknown_job_returns_not_running_shape() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-ipc-cancelscan-{}", std::process::id()));
@@ -1734,7 +1734,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_catalog_invalid_confirmation_returns_invalid_request() {
+    fn rebuild_catalog_invoke_with_invalid_confirmation_returns_invalid_request() {
         let value = invoke_command(
             test_state("d-doc"),
             "rebuild_catalog",
@@ -1749,7 +1749,7 @@ mod tests {
     }
 
     #[test]
-    fn read_preview_missing_item_returns_typed_envelope() {
+    fn read_preview_invoke_with_missing_item_returns_typed_envelope() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-ipc-readpreview-{}", std::process::id()));
@@ -1800,7 +1800,7 @@ mod tests {
     }
 
     #[test]
-    fn worker_error_returns_store_unavailable_envelope() {
+    fn worker_error_with_detail_returns_store_unavailable_envelope() {
         let envelope = worker_error("test detail");
         assert_eq!(envelope.code, "STORE_UNAVAILABLE");
         assert_eq!(
@@ -1814,13 +1814,13 @@ mod tests {
     }
 
     #[test]
-    fn blocking_runs_on_tokio_and_returns_value() {
+    fn blocking_dispatches_to_tokio_and_returns_value() {
         let result = tauri::async_runtime::block_on(blocking(|| 42));
         assert_eq!(result.unwrap(), 42);
     }
 
     #[test]
-    fn add_library_with_registers_a_fresh_pick() {
+    fn add_library_with_fresh_pick_returns_registered_source() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-addlib-fresh-{}", std::process::id()));
@@ -1872,7 +1872,7 @@ mod tests {
     }
 
     #[test]
-    fn add_library_with_returns_cancelled_for_no_choice() {
+    fn add_library_with_no_choice_returns_cancelled_status() {
         let state = test_state("d-doc");
         let result = tauri::async_runtime::block_on(add_library_with(
             &state,
@@ -1885,7 +1885,7 @@ mod tests {
     }
 
     #[test]
-    fn add_library_with_replacement_confirmation_adopts_cached_candidate() {
+    fn add_library_with_replacement_token_adopts_cached_candidate() {
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("pixierge-addlib-replace-{}", std::process::id()));
