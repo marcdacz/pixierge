@@ -19,7 +19,7 @@ async function copyOne() {
   );
   await screen.findByRole("button", { name: "Undo" });
 }
-it("clears selection when undo removes the selected copy", async () => {
+it("MediaBrowser_UndoRemovesSelectedCopy_ClearsSelection", async () => {
   await copyOne();
   fireEvent.click(screen.getByRole("button", { name: "Select images" }));
   fireEvent.click(
@@ -32,7 +32,7 @@ it("clears selection when undo removes the selected copy", async () => {
     document.querySelector(".browser-toolbar .title-row > span")?.textContent,
   ).toContain("1 image");
 });
-it("safely closes the viewer when undo removes its active copy", async () => {
+it("MediaBrowser_UndoRemovesActiveViewer_ClosesViewerSafely", async () => {
   await copyOne();
   fireEvent.click(
     screen.getByRole("button", { name: "Open Alpine morning 01 copy.jpg" }),
@@ -44,7 +44,7 @@ it("safely closes the viewer when undo removes its active copy", async () => {
     screen.getByRole("button", { name: "Open Alpine morning 01.jpg" }),
   ).toBeTruthy();
 });
-it("locks the pending action destination and confirms that destination", async () => {
+it("MediaBrowser_ConfirmPendingMoveDestination_DestinationLockedAndMoveCompleted", async () => {
   render(<MediaBrowser count={1} selectionPreview />);
   fireEvent.click(screen.getByRole("button", { name: "Move" }));
   const dialog = within(screen.getByRole("dialog"));
@@ -57,7 +57,7 @@ it("locks the pending action destination and confirms that destination", async (
   expect(target.value).toBe("coast");
   await screen.findByText("1 image moved to Coast.");
 });
-it("recovers a failed tile when its thumbnail source is replaced", () => {
+it("MediaBrowser_ThumbnailSourceReplaced_FailedTileRecovers", () => {
   const view = render(<MediaBrowser brokenImage />);
   fireEvent.error(view.container.querySelector(".thumbnail img")!);
   expect(screen.getByText("Preview unavailable")).toBeTruthy();
@@ -69,14 +69,14 @@ it("recovers a failed tile when its thumbnail source is replaced", () => {
       ?.getAttribute("src"),
   ).toBe("/photos/0-thumb.jpg");
 });
-it("resets fixture data when count and hierarchy controls change", () => {
+it("MediaBrowser_CountAndDepthControlsChanged_FixtureDataResets", () => {
   const view = render(<MediaBrowser count={72} folderDepth={5} />);
   view.rerender(<MediaBrowser count={10000} folderDepth={8} />);
   expect(screen.getByText("10,000 images")).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Originals / })).toBeTruthy();
   expect(screen.queryByText("72 images")).toBeNull();
 });
-it("keeps unrelated branches collapsed in a large folder collection", () => {
+it("FolderTree_LargeFolderCollection_UnrelatedBranchesStayCollapsed", () => {
   const folders = [
     { id: "root", name: "Media", path: "Media", count: 0 },
     ...Array.from({ length: 100 }, (_, i) => ({
@@ -101,7 +101,7 @@ it("keeps unrelated branches collapsed in a large folder collection", () => {
   fireEvent.click(screen.getByRole("button", { name: "Expand Collection 0" }));
   expect(view.container.querySelectorAll(".folder-tree-row").length).toBe(200);
 });
-it("bounds thumbnail decoding, cancels queued work and revokes evicted URLs", async () => {
+it("ThumbnailCache_BoundedDecodeAndEviction_QueuedWorkCancelledAndEvictedUrlsRevoked", async () => {
   const pending: Array<(url: string) => void> = [];
   const renderImage = vi.fn(
     () => new Promise<string>((resolve) => pending.push(resolve)),
@@ -127,7 +127,7 @@ it("bounds thumbnail decoding, cancels queued work and revokes evicted URLs", as
   expect(revoke).toHaveBeenCalledWith("blob:b");
   expect(renderImage).toHaveBeenCalledTimes(2);
 });
-it("releases a thumbnail finishing after disposal", async () => {
+it("ThumbnailCache_DisposeBeforeThumbnailFinishes_LateThumbnailReleased", async () => {
   let finish!: (url: string) => void;
   const revoke = vi.fn();
   const cache = new ThumbnailCache(
