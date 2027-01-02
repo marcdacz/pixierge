@@ -5,7 +5,7 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
 });
-it("restores a valid saved theme and persists toggling", () => {
+it("useTheme_ValidSavedTheme_RestoresThemeAndPersistsToggle", () => {
   localStorage.setItem("pixierge.theme", "light");
   const { result } = renderHook(() => useTheme("dark", true));
   expect(result.current.theme).toBe("light");
@@ -13,7 +13,7 @@ it("restores a valid saved theme and persists toggling", () => {
   expect(result.current.theme).toBe("dark");
   expect(localStorage.getItem("pixierge.theme")).toBe("dark");
 });
-it("keeps Storybook themes deterministic and follows changed theme args", () => {
+it("useTheme_DeterministicStorybookThemes_FollowsChangedThemeArgs", () => {
   localStorage.setItem("pixierge.theme", "light");
   const { result, rerender } = renderHook(
     ({ theme }: { theme: "dark" | "light" }) => useTheme(theme),
@@ -27,7 +27,7 @@ it("keeps Storybook themes deterministic and follows changed theme args", () => 
   rerender({ theme: "dark" });
   expect(result.current.theme).toBe("dark");
 });
-it("ignores invalid preferences and keeps working when storage is unavailable", () => {
+it("useTheme_UnavailableStorage_IgnoresInvalidPreferencesAndKeepsWorking", () => {
   localStorage.setItem("pixierge.theme", "invalid");
   const { result } = renderHook(() => useTheme("dark", true));
   expect(result.current.theme).toBe("dark");
@@ -37,7 +37,7 @@ it("ignores invalid preferences and keeps working when storage is unavailable", 
   act(() => result.current.toggleTheme());
   expect(result.current.theme).toBe("light");
 });
-it("uses the default when reading storage is denied", () => {
+it("useTheme_StorageReadDenied_UsesDefaultTheme", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
     throw new DOMException("Denied", "SecurityError");
   });
