@@ -37,7 +37,7 @@ const trails: Record<string, FolderTrailSegment[]> = {
   "album-2": trail2,
 };
 
-it("renders search results with open buttons and aria labels", () => {
+it("SearchResults_RendersOpenButtonsWithAriaLabels_ListVisibleAndOnOpenCalled", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
@@ -71,7 +71,7 @@ it("renders search results with open buttons and aria labels", () => {
   expect(onOpen).toHaveBeenCalledWith(0);
 });
 
-it("renders item names when not photosOnly", () => {
+it("SearchResults_WithoutPhotosOnly_RendersItemNames", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
@@ -92,7 +92,7 @@ it("renders item names when not photosOnly", () => {
   expect(screen.getByText("Photo 2.jpg")).toBeDefined();
 });
 
-it("hides item names when photosOnly is true", () => {
+it("SearchResults_WithPhotosOnly_HidesItemNamesButKeepsOpenButtons", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
@@ -121,7 +121,7 @@ it("hides item names when photosOnly is true", () => {
   ).toBeDefined();
 });
 
-it("calls onOpenTrail when breadcrumb is clicked", () => {
+it("SearchResults_ClickingBreadcrumb_CallsOnOpenTrailWithItemAndFolder", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
@@ -150,7 +150,7 @@ it("calls onOpenTrail when breadcrumb is clicked", () => {
   );
 });
 
-it("fires onNearEnd when scrolled near bottom", () => {
+it("SearchResults_ScrolledNearBottom_FiresOnNearEnd", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
@@ -180,7 +180,7 @@ it("fires onNearEnd when scrolled near bottom", () => {
   expect(onNearEnd).toHaveBeenCalled();
 });
 
-it("does not fire onNearEnd when not scrolled near bottom", () => {
+it("SearchResults_ScrolledAwayFromBottom_DoesNotFireOnNearEnd", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
@@ -210,7 +210,7 @@ it("does not fire onNearEnd when not scrolled near bottom", () => {
   expect(onNearEnd).not.toHaveBeenCalled();
 });
 
-it("does not fire onNearEnd when stalePaused is true", () => {
+it("SearchResults_ScrolledNearBottomWithStalePaused_DoesNotFireOnNearEnd", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
@@ -241,7 +241,7 @@ it("does not fire onNearEnd when stalePaused is true", () => {
   expect(onNearEnd).not.toHaveBeenCalled();
 });
 
-it("focuses item when focusItemId matches", () => {
+it("SearchResults_MatchingFocusItemId_FocusesItemAndCallsOnFocusItem", () => {
   const onOpen = vi.fn();
   const onOpenTrail = vi.fn();
   const onFocusItem = vi.fn();
