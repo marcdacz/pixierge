@@ -237,7 +237,7 @@ test("distinct local images keep thumbnail work and scrolling bounded", async ({
     await sampler;
   }
   const budgets = {
-    peakDecodes: 2,
+    peakDecodes: 0,
     peakThumbnailURLs: 98,
     thumbnailWidth: 512,
     mountedExclusive: 80,
