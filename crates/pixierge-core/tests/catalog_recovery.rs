@@ -227,7 +227,7 @@ fn confirmed_request(service: &CatalogService, root: &Path, token: &str) -> Valu
 // ------------------------------------------------- same original directory ---
 
 #[test]
-fn the_same_directory_needs_no_confirmation() {
+fn ensure_source_same_directory_needs_no_confirmation() {
     let temp = TempDir::new("recovery-same");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -255,7 +255,7 @@ fn the_same_directory_needs_no_confirmation() {
 // --------------------------------------- explicit confirmation (AC03) -------
 
 #[test]
-fn a_replaced_root_requires_confirmation_and_changes_nothing() {
+fn ensure_source_replaced_root_requires_confirmation_and_changes_nothing() {
     let temp = TempDir::new("recovery-unconfirmed");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -280,7 +280,7 @@ fn a_replaced_root_requires_confirmation_and_changes_nothing() {
 }
 
 #[test]
-fn confirmation_adopts_the_exact_candidate_and_preserves_rows() {
+fn ensure_source_confirmed_replacement_adopts_candidate_and_preserves_rows() {
     let temp = TempDir::new("recovery-confirmed");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -331,7 +331,7 @@ fn confirmation_adopts_the_exact_candidate_and_preserves_rows() {
 }
 
 #[test]
-fn a_changed_candidate_requires_a_fresh_confirmation() {
+fn ensure_source_changed_candidate_requires_fresh_confirmation() {
     let temp = TempDir::new("recovery-changed");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -373,7 +373,7 @@ fn a_changed_candidate_requires_a_fresh_confirmation() {
 }
 
 #[test]
-fn a_token_from_another_source_cannot_confirm_a_replacement() {
+fn ensure_source_token_from_another_source_cannot_confirm_replacement() {
     let temp = TempDir::new("recovery-foreign-token");
     let pictures = create_pictures(temp.path());
     let books = create_books(temp.path());
@@ -415,7 +415,7 @@ fn a_token_from_another_source_cannot_confirm_a_replacement() {
 }
 
 #[test]
-fn a_rotated_document_invalidates_a_pending_confirmation() {
+fn ensure_source_rotated_document_invalidates_pending_confirmation() {
     let temp = TempDir::new("recovery-rotated-token");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -454,7 +454,7 @@ fn a_rotated_document_invalidates_a_pending_confirmation() {
 }
 
 #[test]
-fn different_paths_never_relink() {
+fn ensure_source_different_paths_never_relink() {
     let temp = TempDir::new("recovery-other-path");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -484,7 +484,7 @@ fn different_paths_never_relink() {
 }
 
 #[test]
-fn a_malformed_replacement_token_is_refused() {
+fn ensure_source_malformed_replacement_token_returns_invalid_request() {
     let temp = TempDir::new("recovery-bad-token");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -504,7 +504,7 @@ fn a_malformed_replacement_token_is_refused() {
 // --------------------------------------- unavailable source (AC02) ----------
 
 #[test]
-fn an_unavailable_source_keeps_rows_and_rejects_a_scan() {
+fn scan_source_unavailable_source_returns_source_unavailable_and_keeps_rows() {
     let temp = TempDir::new("recovery-unavailable");
     let pictures = create_pictures(temp.path());
     let away = temp.path().join("Pictures-away");
@@ -602,7 +602,7 @@ fn an_unavailable_source_keeps_rows_and_rejects_a_scan() {
 /// resumed run must report what is persisted and change neither the rows nor
 /// the adopted source state.
 #[test]
-fn adoption_retires_a_scan_paused_at_the_commit_boundary() {
+fn begin_scan_replacement_adopted_mid_scan_retires_the_paused_run() {
     let temp = TempDir::new("recovery-paused-scan");
     let root = temp.path().join("Paused");
     std::fs::create_dir_all(&root).expect("create the flat fixture");
@@ -685,7 +685,7 @@ fn adoption_retires_a_scan_paused_at_the_commit_boundary() {
 /// A → B → A: a token issued for candidate A must die when a probe observes
 /// candidate B, even when A is moved back with its identity preserved.
 #[test]
-fn a_candidate_change_invalidates_the_previous_token() {
+fn ensure_source_candidate_change_invalidates_previous_token() {
     let temp = TempDir::new("recovery-candidate-change");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -745,7 +745,7 @@ fn a_candidate_change_invalidates_the_previous_token() {
 /// a token issued for a candidate seen earlier must be confirmed again, even
 /// though that candidate is the one that returns.
 #[test]
-fn an_observed_return_to_the_original_invalidates_an_earlier_token() {
+fn ensure_source_observed_return_to_original_invalidates_earlier_token() {
     let temp = TempDir::new("recovery-original-returns");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -804,7 +804,7 @@ fn an_observed_return_to_the_original_invalidates_an_earlier_token() {
 /// replaying the consumed token asks for confirmation again rather than
 /// adopting the directory it once named.
 #[test]
-fn a_consumed_token_cannot_adopt_after_an_intervening_confirmation() {
+fn ensure_source_consumed_token_cannot_adopt_after_intervening_confirmation() {
     let temp = TempDir::new("recovery-consumed-token");
     let pictures = create_pictures(temp.path());
     let service = CatalogService::open(temp.store_path());
@@ -876,7 +876,7 @@ impl Drop for RestorePermissions {
 }
 
 #[test]
-fn a_revoked_directory_is_denied_and_keeps_its_rows() {
+fn scan_source_revoked_directory_returns_access_denied_and_keeps_rows() {
     // Root ignores the directory mode, so the denial cannot be produced there.
     if unsafe { libc::geteuid() } == 0 {
         eprintln!("skipped: permission denial cannot be produced as root");
@@ -958,7 +958,7 @@ fn a_revoked_directory_is_denied_and_keeps_its_rows() {
 // ------------------------- fold collisions (AC03) ---------------------------
 
 #[test]
-fn case_variant_siblings_are_not_replacement_candidates() {
+fn ensure_source_case_variant_siblings_are_not_replacement_candidates() {
     let temp = TempDir::new("recovery-case-variant");
     let pictures = create_pictures(temp.path());
     let lower = temp.path().join("pictures");
@@ -1037,7 +1037,7 @@ const CHILD_ENV: &str = "PX_T03_CHILD_SCAN";
 /// Runs a real scan in a child process for the crash test. Without the marker
 /// environment variable it does nothing, so normal test runs ignore it.
 #[test]
-fn child_scan_worker_for_recovery_fixture() {
+fn scan_source_child_worker_for_recovery_fixture_runs_helper() {
     let Ok(store) = std::env::var("PX_T03_CHILD_STORE") else {
         return;
     };
@@ -1064,7 +1064,7 @@ fn child_scan_worker_for_recovery_fixture() {
 }
 
 #[test]
-fn an_interrupted_scan_is_swept_and_an_explicit_retry_keeps_identities() {
+fn scan_source_interrupted_import_swept_and_explicit_retry_keeps_identities() {
     let temp = TempDir::new("recovery-interrupted");
     let bulk = create_bulk(temp.path(), "Bulk", 250);
     let store = temp.store_path();
@@ -1077,7 +1077,7 @@ fn an_interrupted_scan_is_swept_and_an_explicit_retry_keeps_identities() {
     let executable = std::env::current_exe().expect("the test binary path");
     let mut child = Command::new(executable)
         .arg("--exact")
-        .arg("child_scan_worker_for_recovery_fixture")
+        .arg("scan_source_child_worker_for_recovery_fixture_runs_helper")
         .arg("--nocapture")
         .arg("--test-threads=1")
         .env(CHILD_ENV, "1")

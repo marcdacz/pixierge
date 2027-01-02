@@ -18,7 +18,7 @@ fn count(connection: &Connection, table: &str) -> i64 {
 }
 
 #[test]
-fn re_adding_the_same_folder_is_idempotent() {
+fn ensure_source_same_folder_readded_is_idempotent() {
     let temp = TempDir::new("idempotent");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -54,7 +54,7 @@ fn re_adding_the_same_folder_is_idempotent() {
 }
 
 #[test]
-fn overlapping_roots_are_rejected_in_both_directions() {
+fn ensure_source_overlapping_roots_rejected_in_both_directions() {
     let temp = TempDir::new("overlap");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -105,7 +105,7 @@ fn overlapping_roots_are_rejected_in_both_directions() {
 }
 
 #[test]
-fn similarly_prefixed_siblings_are_not_overlaps() {
+fn ensure_source_similarly_prefixed_siblings_are_not_overlaps() {
     let temp = TempDir::new("siblings");
     let pictures = create_pictures(temp.path());
     std::fs::create_dir_all(temp.path().join("Pictures2")).unwrap();
@@ -134,7 +134,7 @@ fn similarly_prefixed_siblings_are_not_overlaps() {
 }
 
 #[test]
-fn duplicate_item_name_in_one_folder_is_rejected() {
+fn store_open_duplicate_item_name_in_one_folder_is_rejected() {
     let temp = TempDir::new("item-unique");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -169,7 +169,7 @@ fn duplicate_item_name_in_one_folder_is_rejected() {
 }
 
 #[test]
-fn duplicate_child_name_is_rejected_independently_of_relative_path() {
+fn store_open_duplicate_child_name_rejected_independently_of_relative_path() {
     let temp = TempDir::new("folder-name-unique");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -214,7 +214,7 @@ fn duplicate_child_name_is_rejected_independently_of_relative_path() {
 }
 
 #[test]
-fn duplicate_relative_path_is_rejected_across_parents() {
+fn store_open_duplicate_relative_path_rejected_across_parents() {
     let temp = TempDir::new("relative-unique");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -248,7 +248,7 @@ fn duplicate_relative_path_is_rejected_across_parents() {
 }
 
 #[test]
-fn registration_rolls_back_when_the_root_folder_insert_fails() {
+fn ensure_source_root_folder_insert_failure_rolls_back() {
     let temp = TempDir::new("rollback");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -292,7 +292,7 @@ fn registration_rolls_back_when_the_root_folder_insert_fails() {
 }
 
 #[test]
-fn path_aliases_resolve_to_one_source() {
+fn ensure_source_path_aliases_resolve_to_one_source() {
     let temp = TempDir::new("aliases");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -342,7 +342,7 @@ fn path_aliases_resolve_to_one_source() {
 }
 
 #[test]
-fn symlinked_roots_are_still_rejected() {
+fn ensure_source_symlinked_roots_rejected_with_access_denied() {
     let temp = TempDir::new("symlink");
     let pictures = create_pictures(temp.path());
     let link = temp.path().join("PicturesLink");
@@ -362,7 +362,7 @@ fn symlinked_roots_are_still_rejected() {
 }
 
 #[test]
-fn symlink_bearing_roots_are_rejected_even_through_dotdot() {
+fn ensure_source_symlink_bearing_roots_rejected_even_through_dotdot() {
     let temp = TempDir::new("symlink-dotdot");
     let _pictures = create_pictures(temp.path());
     let outside = std::env::temp_dir()
@@ -410,7 +410,7 @@ fn symlink_bearing_roots_are_rejected_even_through_dotdot() {
 }
 
 #[test]
-fn a_registered_root_that_becomes_symlink_bearing_is_reported_missing() {
+fn source_state_root_that_becomes_symlink_bearing_reports_missing() {
     let temp = TempDir::new("symlink-after");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
@@ -504,7 +504,7 @@ fn insert_folder_with_path(
 }
 
 #[test]
-fn display_name_defaults_to_the_folder_name() {
+fn ensure_source_missing_display_name_defaults_to_folder_name() {
     let temp = TempDir::new("default-name");
     let books = create_books(temp.path());
     let db = temp.store_path();
@@ -519,7 +519,7 @@ fn display_name_defaults_to_the_folder_name() {
 }
 
 #[test]
-fn replaced_directory_requires_confirmation_then_keeps_identity_and_marks_rows_stale() {
+fn ensure_source_replaced_directory_requires_confirmation_then_keeps_identity() {
     let temp = TempDir::new("replaced");
     let pictures = create_pictures(temp.path());
     let db = temp.store_path();
