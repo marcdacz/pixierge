@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { HeaderSearch, NotificationBell } from "./header-controls";
 
 describe("HeaderSearch", () => {
-  it("renders searchbox with correct aria-label", () => {
+  it("HeaderSearch_Mounted_RendersSearchboxWithAriaLabel", () => {
     render(
       <HeaderSearch
         value=""
@@ -16,7 +16,7 @@ describe("HeaderSearch", () => {
     expect(input).toBeDefined();
   });
 
-  it("calls onChange on input change", () => {
+  it("HeaderSearch_InputChanged_CallsOnChangeWithNewValue", () => {
     const onChange = vi.fn();
     render(
       <HeaderSearch
@@ -31,7 +31,7 @@ describe("HeaderSearch", () => {
     expect(onChange).toHaveBeenCalledWith("test");
   });
 
-  it("calls onChange('') on Escape when value non-empty", () => {
+  it("HeaderSearch_EscapePressedWithNonEmptyValue_CallsOnChangeWithEmptyString", () => {
     const onChange = vi.fn();
     render(
       <HeaderSearch
@@ -46,7 +46,7 @@ describe("HeaderSearch", () => {
     expect(onChange).toHaveBeenCalledWith("");
   });
 
-  it("does not call onChange on Escape when value empty", () => {
+  it("HeaderSearch_EscapePressedWithEmptyValue_DoesNotCallOnChange", () => {
     const onChange = vi.fn();
     render(
       <HeaderSearch
@@ -61,7 +61,7 @@ describe("HeaderSearch", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("shows Clear search button only when value non-empty", () => {
+  it("HeaderSearch_ValueChanges_ClearSearchButtonShownOnlyWhenNonEmpty", () => {
     const { rerender } = render(
       <HeaderSearch
         value=""
@@ -83,7 +83,7 @@ describe("HeaderSearch", () => {
     expect(screen.getByLabelText("Clear search")).toBeDefined();
   });
 
-  it("Clear search button calls onChange('')", () => {
+  it("HeaderSearch_ClickClearSearchButton_CallsOnChangeWithEmptyString", () => {
     const onChange = vi.fn();
     render(
       <HeaderSearch
@@ -97,7 +97,7 @@ describe("HeaderSearch", () => {
     expect(onChange).toHaveBeenCalledWith("");
   });
 
-  it("sets disabled title when disabled", () => {
+  it("HeaderSearch_Disabled_SetsDisabledTitle", () => {
     render(
       <HeaderSearch value="" onChange={vi.fn()} disabled={true} busy={false} />,
     );
@@ -109,7 +109,7 @@ describe("HeaderSearch", () => {
 });
 
 describe("NotificationBell", () => {
-  it("opens dialog on button click and focuses heading", () => {
+  it("NotificationBell_ClickNotificationsButton_OpensDialogAndFocusesHeading", () => {
     render(<NotificationBell />);
     const button = screen.getByLabelText("Notifications");
     fireEvent.click(button);
@@ -121,7 +121,7 @@ describe("NotificationBell", () => {
     expect(document.activeElement).toBe(heading);
   });
 
-  it("Escape closes dialog and returns focus to trigger", () => {
+  it("NotificationBell_EscapePressed_ClosesDialogAndReturnsFocusToTrigger", () => {
     render(<NotificationBell />);
     const button = screen.getByLabelText("Notifications");
     fireEvent.click(button);
@@ -133,7 +133,7 @@ describe("NotificationBell", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("outside click closes dialog", () => {
+  it("NotificationBell_OutsideClick_ClosesDialog", () => {
     render(<NotificationBell />);
     const button = screen.getByLabelText("Notifications");
     fireEvent.click(button);
@@ -144,7 +144,7 @@ describe("NotificationBell", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Close notifications button closes dialog", () => {
+  it("NotificationBell_ClickCloseNotificationsButton_ClosesDialog", () => {
     render(<NotificationBell />);
     const button = screen.getByLabelText("Notifications");
     fireEvent.click(button);
