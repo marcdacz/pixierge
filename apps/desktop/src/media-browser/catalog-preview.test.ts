@@ -17,7 +17,7 @@ function deferred<T>() {
 const bytes = () => new ArrayBuffer(8);
 
 describe("preview policy", () => {
-  it("names the display formats and refuses RAW locally", () => {
+  it("isPreviewable_MixedDisplayAndRawExtensions_ClassifiesAndMapsMimeTypes", () => {
     for (const extension of [
       "jpg",
       "jpeg",
@@ -62,7 +62,7 @@ describe("preview policy", () => {
 });
 
 describe("preview cache", () => {
-  it("reads an item once even when two tiles ask together", async () => {
+  it("PreviewCache_ConcurrentAcquiresForSameItem_ReadsItemOnce", async () => {
     const read = vi.fn(async () => bytes());
     const cache = new PreviewCache(read, async () => ({
       url: "blob:one",
@@ -78,7 +78,7 @@ describe("preview cache", () => {
     second.release();
   });
 
-  it("never reads a RAW item", async () => {
+  it("PreviewCache_AcquiringRawItem_RejectsWithoutReading", async () => {
     const read = vi.fn(async () => bytes());
     const cache = new PreviewCache(read, async () => ({
       url: "blob:raw",
@@ -92,7 +92,7 @@ describe("preview cache", () => {
     lease.release();
   });
 
-  it("keeps two reads in flight and starts the third when one finishes", async () => {
+  it("PreviewCache_ThreeAcquiresWithConcurrencyTwo_KeepsTwoReadsInFlight", async () => {
     const pending = new Map<string, ReturnType<typeof deferred<ArrayBuffer>>>();
     const read = vi.fn((id: string) => {
       const entry = deferred<ArrayBuffer>();
@@ -117,7 +117,7 @@ describe("preview cache", () => {
     leases.forEach((lease) => lease.release());
   });
 
-  it("revokes the least recently used rendered URL past capacity", async () => {
+  it("PreviewCache_ExceedingRenderCapacity_RevokesLeastRecentlyUsedUrl", async () => {
     const revoke = vi.fn();
     let call = 0;
     const cache = new PreviewCache(
@@ -137,7 +137,7 @@ describe("preview cache", () => {
     expect(revoke).not.toHaveBeenCalledWith("blob:2");
   });
 
-  it("gives the viewer the original bytes, not the downscaled thumbnail", async () => {
+  it("PreviewCache_AcquiringFullAndThumb_ServesOriginalBytesSeparately", async () => {
     const read = vi.fn(async () => bytes());
     const decode = vi.fn(async (_blob: Blob, original?: boolean) => ({
       url: original ? "blob:original" : "blob:thumb",
@@ -154,7 +154,7 @@ describe("preview cache", () => {
     thumb.release();
   });
 
-  it("revokes an original-backed URL when its last lease ends", async () => {
+  it("PreviewCache_ReleasingLastLease_RevokesOriginalBackedUrl", async () => {
     const revoke = vi.fn();
     const cache = new PreviewCache(
       async () => bytes(),
@@ -176,7 +176,7 @@ describe("preview cache", () => {
     expect(revoke).toHaveBeenCalledWith("blob:fallback");
   });
 
-  it("rejects a queued preview when the entry is removed before starting", async () => {
+  it("PreviewCache_RemovingQueuedEntryBeforeStart_RejectsWithCancelled", async () => {
     const pending = new Map<string, ReturnType<typeof deferred<ArrayBuffer>>>();
     const read = vi.fn((id: string) => {
       const entry = deferred<ArrayBuffer>();
@@ -212,7 +212,7 @@ describe("preview cache", () => {
     second.release();
   });
 
-  it("revokes the decoded URL and rejects when entry removed during decode", async () => {
+  it("PreviewCache_RemovingEntryDuringDecode_RevokesUrlAndRejects", async () => {
     const revoke = vi.fn();
     let decodeCall = 0;
     const decodeStarted = deferred<void>();
@@ -245,7 +245,7 @@ describe("preview cache", () => {
     second.release();
   });
 
-  it("disposes all entries and clears the queue", async () => {
+  it("PreviewCache_Dispose_CancelsPendingEntriesAndClearsQueue", async () => {
     const cache = new PreviewCache(
       () => new Promise<never>(() => {}),
       async () => ({ url: "blob:disposed", original: false }),
@@ -267,7 +267,7 @@ describe("preview cache", () => {
     expect(stale.promise).not.toBe(b.promise);
   });
 
-  it("trims oldest rendered URLs when at capacity", async () => {
+  it("PreviewCache_AddingThirdRenderAtCapacity_TrimsOldestRenderedUrl", async () => {
     const revoke = vi.fn();
     let counter = 0;
     const cache = new PreviewCache(
@@ -296,7 +296,7 @@ describe("preview cache", () => {
 });
 
 describe("decodePreview", () => {
-  it("returns original bytes when original=true", async () => {
+  it("decodePreview_WithOriginalTrue_ReturnsOriginalBlobUrl", async () => {
     const blob = new Blob(["x"], { type: "image/jpeg" });
     const createURL = vi.fn((b: Blob) => `blob:${Math.random()}`);
     vi.stubGlobal("URL", { ...URL, createObjectURL: createURL });
@@ -310,7 +310,7 @@ describe("decodePreview", () => {
     }
   });
 
-  it("falls back to original when createImageBitmap rejects", async () => {
+  it("decodePreview_CreateImageBitmapRejects_FallsBackToOriginalUrl", async () => {
     const blob = new Blob(["x"], { type: "image/heic" });
     const createURL = vi.fn((b: Blob) => `blob:fallback`);
     vi.stubGlobal("URL", { ...URL, createObjectURL: createURL });
@@ -327,7 +327,7 @@ describe("decodePreview", () => {
     }
   });
 
-  it("returns original when canvas context is null", async () => {
+  it("decodePreview_NullCanvasContext_ReturnsOriginalAndClosesBitmap", async () => {
     const blob = new Blob(["x"], { type: "image/jpeg" });
     const createURL = vi.fn((b: Blob) => `blob:nodraw`);
     const bitmapClose = vi.fn();
@@ -349,7 +349,7 @@ describe("decodePreview", () => {
     }
   });
 
-  it("returns original when toBlob callback receives null", async () => {
+  it("decodePreview_ToBlobCallbackReceivesNull_ReturnsOriginal", async () => {
     const blob = new Blob(["x"], { type: "image/jpeg" });
     const createURL = vi.fn((b: Blob) => `blob:encodefail`);
     const bitmapClose = vi.fn();
@@ -377,7 +377,7 @@ describe("decodePreview", () => {
     }
   });
 
-  it("succeeds and returns encoded thumbnail URL", async () => {
+  it("decodePreview_CanvasEncodingSucceeds_ReturnsEncodedThumbnailUrl", async () => {
     const blob = new Blob(["x"], { type: "image/jpeg" });
     let urlCounter = 0;
     const createURL = vi.fn((b: Blob) => `blob:${++urlCounter}`);
