@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_that_beats_its_invoke_is_buffered_then_flushed_in_order() {
+    fn delivery_gate_push_before_open_is_buffered_then_flushed_in_order() {
         let gate = DeliveryGate::new();
         let mut delivered: Vec<(u64, &'static str)> = Vec::new();
         {
@@ -431,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn exactly_one_terminal_message_is_delivered() {
+    fn delivery_gate_push_terminal_called_twice_delivers_only_first() {
         let gate = DeliveryGate::new();
         let mut delivered = Vec::new();
         let mut emit = |seq: u64, message: Message| delivered.push((seq, message.channel));
@@ -442,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn the_envelope_names_the_job_and_its_position() {
+    fn message_to_value_event_envelope_names_job_and_position() {
         let gate = DeliveryGate::new();
         let mut values = Vec::new();
         {
@@ -465,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_guard_excludes_a_second_panel_and_recovers() {
+    fn picker_guard_acquire_while_held_refuses_then_recovers_after_drop() {
         let flag = AtomicBool::new(false);
         let first = PickerGuard::acquire(&flag).expect("the first picker wins");
         assert!(
@@ -480,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_candidates_are_single_use_document_scoped_and_expire() {
+    fn replacement_cache_take_at_is_document_scoped_single_use_and_expires() {
         let cache = ReplacementCache::new();
         let now = Instant::now();
         cache.store_at("token".to_owned(), "doc-a", PathBuf::from("/p"), now);
@@ -506,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_reads_are_limited_to_two_in_flight() {
+    fn preview_limiter_acquire_with_two_in_flight_blocks_third_until_released() {
         use std::sync::Arc;
         let limiter = Arc::new(PreviewLimiter::new());
         let first = limiter.acquire();
@@ -532,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn the_busy_picker_rejection_is_the_approved_envelope() {
+    fn picker_busy_serialized_matches_the_approved_envelope() {
         let envelope = picker_busy();
         let value = serde_json::to_value(envelope).unwrap();
         assert_eq!(value["code"], "PICKER_BUSY");
@@ -545,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_request_is_the_approved_envelope() {
+    fn invalid_request_serialized_matches_the_approved_envelope() {
         let envelope = invalid_request();
         let value = serde_json::to_value(envelope).unwrap();
         assert_eq!(value["code"], "INVALID_REQUEST");
@@ -558,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn message_error_carries_the_envelope_on_the_error_channel() {
+    fn message_error_with_source_expired_carries_envelope_on_error_channel() {
         let ids = JobIds {
             job_id: "job-9".to_owned(),
             source_id: "source-9".to_owned(),
@@ -584,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn delivery_gate_default_behaves_like_new() {
+    fn delivery_gate_default_starts_closed_and_never_replays() {
         let gate = DeliveryGate::default();
         let mut delivered = Vec::new();
         {
@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_cache_evicts_the_oldest_candidate_over_capacity() {
+    fn replacement_cache_store_at_over_capacity_evicts_oldest() {
         let cache = ReplacementCache::new();
         let now = Instant::now();
         // Fill to capacity (8 entries).
@@ -661,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_cache_clear_drops_every_candidate() {
+    fn replacement_cache_clear_after_store_drops_every_candidate() {
         let cache = ReplacementCache::new();
         let now = Instant::now();
         cache.store_at("a".to_owned(), "doc-a", PathBuf::from("/a"), now);
@@ -672,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_limiter_default_honours_the_two_read_cap() {
+    fn preview_limiter_default_caps_concurrent_reads_at_two() {
         use std::sync::Arc;
         let limiter = Arc::new(PreviewLimiter::default());
         let _first = limiter.acquire();
