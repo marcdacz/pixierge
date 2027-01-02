@@ -44,7 +44,7 @@ fn call(service: &CatalogService, command: &str, body: Value) -> Result<Value, S
 }
 
 #[test]
-fn identities_and_relationships_survive_close_and_reopen() {
+fn list_items_identities_and_relationships_survive_close_and_reopen() {
     let temp = TempDir::new("identity");
     let pictures = create_pictures(temp.path());
     let books = create_books(temp.path());
