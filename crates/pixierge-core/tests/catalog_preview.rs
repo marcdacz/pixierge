@@ -60,7 +60,7 @@ fn preview(service: &CatalogService, item_id: &str) -> Result<Vec<u8>, String> {
 }
 
 #[test]
-fn preview_returns_the_indexed_bytes_for_every_display_format() {
+fn read_preview_every_display_format_returns_the_indexed_bytes() {
     let temp = TempDir::new("preview-bytes");
     let (service, _source, root) = registered_and_scanned(&temp);
     let pictures = temp.path().join("Pictures");
@@ -102,7 +102,7 @@ fn preview_returns_the_indexed_bytes_for_every_display_format() {
 }
 
 #[test]
-fn raw_items_are_refused_before_any_read() {
+fn read_preview_raw_item_is_refused_with_preview_unsupported_before_any_read() {
     let temp = TempDir::new("preview-raw");
     let (service, _source, root) = registered_and_scanned(&temp);
     let pictures = temp.path().join("Pictures");
@@ -136,7 +136,7 @@ fn raw_items_are_refused_before_any_read() {
 }
 
 #[test]
-fn preview_addresses_only_an_existing_item() {
+fn read_preview_invalid_item_ids_return_item_not_found_invalid_request_or_source_expired() {
     let temp = TempDir::new("preview-address");
     let (service, _source, _root) = registered_and_scanned(&temp);
 
@@ -176,7 +176,7 @@ fn preview_addresses_only_an_existing_item() {
 }
 
 #[test]
-fn oversized_files_are_refused_rather_than_truncated() {
+fn read_preview_oversized_files_are_refused_with_preview_too_large_rather_than_truncated() {
     let temp = TempDir::new("preview-oversize");
     let (service, source, root) = registered_and_scanned(&temp);
     let pictures = temp.path().join("Pictures");
@@ -217,7 +217,7 @@ fn oversized_files_are_refused_rather_than_truncated() {
 }
 
 #[test]
-fn a_replaced_file_or_root_is_never_read() {
+fn read_preview_replaced_file_or_moved_root_returns_source_unavailable_without_reading() {
     let temp = TempDir::new("preview-replaced");
     let (service, _source, root) = registered_and_scanned(&temp);
     let pictures = temp.path().join("Pictures");
@@ -238,7 +238,7 @@ fn a_replaced_file_or_root_is_never_read() {
 }
 
 #[test]
-fn previewing_writes_nothing() {
+fn read_preview_reads_write_no_files_or_catalog_changes() {
     let temp = TempDir::new("preview-readonly");
     let (service, _source, root) = registered_and_scanned(&temp);
     let pictures = temp.path().join("Pictures");

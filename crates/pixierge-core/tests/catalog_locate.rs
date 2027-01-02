@@ -112,7 +112,7 @@ fn locate(service: &CatalogService, mut body: Value) -> Value {
 }
 
 #[test]
-fn browse_locate_returns_aligned_window_exact_count_and_both_adjacent_windows() {
+fn locate_catalog_item_browse_mode_returns_aligned_window_exact_count_and_both_adjacent_windows() {
     let fixture = fixture();
     let linear = fixture.folder("Linear").to_owned();
     let connection = Connection::open(fixture.temp.store_path()).unwrap();
@@ -222,7 +222,7 @@ fn browse_locate_returns_aligned_window_exact_count_and_both_adjacent_windows() 
 }
 
 #[test]
-fn search_locate_uses_subtree_filters_trails_and_never_substitutes_by_name() {
+fn locate_catalog_item_search_mode_uses_subtree_filters_trails_and_never_substitutes_by_name() {
     let fixture = fixture();
     let alpine = fixture.folder("Alpine").to_owned();
     let café = fixture.folder("Café").to_owned();
@@ -320,7 +320,7 @@ fn search_locate_uses_subtree_filters_trails_and_never_substitutes_by_name() {
 }
 
 #[test]
-fn locate_cursors_are_bound_invalidated_by_revision_and_membership_is_exact() {
+fn locate_catalog_item_cursors_are_bound_invalidated_by_revision_and_membership_is_exact() {
     let fixture = fixture();
     let alpine = fixture.folder("Alpine").to_owned();
     let root = fixture.root.clone();
@@ -342,7 +342,7 @@ fn locate_cursors_are_bound_invalidated_by_revision_and_membership_is_exact() {
         json!({"folderId": alpine, "mode": "search", "cursor": next, "filenameText": "mountain", "limit": 1, "folderPattern": "Alpine/*"}),
         json!({"folderId": root, "mode": "search", "cursor": next, "filenameText": "mountain", "limit": 1}),
         // Mode binding alone is covered by the repo unit test
-        // `locate_cursor_mode_is_bound_independently_of_matching_filters`
+        // `repo_decode_locate_cursor_mode_mismatch_is_stale_cursor`
         // (browse rejects search filters before cursor validation).
         json!({"folderId": alpine, "mode": "search", "cursor": next, "filenameText": "mountain", "limit": 2}),
     ] {
@@ -494,7 +494,8 @@ fn locate_cursors_are_bound_invalidated_by_revision_and_membership_is_exact() {
 }
 
 #[test]
-fn locate_reaches_late_targets_beyond_former_budgets_without_preceding_page_requests() {
+fn locate_catalog_item_late_targets_beyond_former_budgets_are_reached_without_preceding_page_requests(
+) {
     let fixture = fixture();
     let big = "Big";
     let connection = Connection::open(fixture.temp.store_path()).unwrap();
