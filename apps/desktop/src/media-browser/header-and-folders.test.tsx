@@ -10,7 +10,7 @@ import { MediaBrowser } from "./browser-preview";
 import { descendantFolderIds } from "./model";
 import { createLibrary } from "./fixtures";
 import { applySessionAction } from "./session-actions";
-it("filters filenames in the current folder and recovers from no results", async () => {
+it("MediaBrowser_FilenameFilter_FiltersCurrentFolderAndRecoversFromNoResults", async () => {
   render(<MediaBrowser />);
   const input = screen.getByRole("searchbox", { name: "Search this folder" });
   fireEvent.change(input, { target: { value: "Alpine" } });
@@ -27,7 +27,7 @@ it("filters filenames in the current folder and recovers from no results", async
   );
   await screen.findAllByText("72 images");
 });
-it("shows loaded breadcrumbs and card-style direct child folders", () => {
+it("MediaBrowser_LoadedBreadcrumbsAndFolderCards_ShowsPathAndCardStyleChildFolders", () => {
   render(<MediaBrowser />);
   const path = screen.getByRole("navigation", { name: "Folder path" });
   expect(
@@ -48,7 +48,7 @@ it("shows loaded breadcrumbs and card-style direct child folders", () => {
   ).toBeTruthy();
 });
 
-it("caps many child folder cards and shows the overflow copy", () => {
+it("MediaBrowser_ManyChildFolders_CapsCardsAndShowsOverflowCopy", () => {
   render(<MediaBrowser manyChildFolders />);
   const strip = screen.getByRole("group", {
     name: "Subfolders in Field notes",
@@ -59,7 +59,7 @@ it("caps many child folder cards and shows the overflow copy", () => {
   ).toBeTruthy();
 });
 
-it("opens and closes notifications without changing selection", () => {
+it("MediaBrowser_NotificationsPanel_OpensAndClosesWithoutChangingSelection", () => {
   render(<MediaBrowser selectionPreview />);
   const bell = screen.getByRole("button", { name: "Notifications" });
   fireEvent.click(bell);
@@ -75,7 +75,7 @@ it("opens and closes notifications without changing selection", () => {
     true,
   );
 });
-it("browses a five-level folder and collapses its ancestor branch", () => {
+it("MediaBrowser_NestedFolderBrowsing_NavigatesAndCollapsesAncestorBranch", () => {
   render(<MediaBrowser />);
   fireEvent.click(screen.getByRole("button", { name: "Camp 6" }));
   expect(screen.getByRole("heading", { name: "Camp" })).toBeTruthy();
@@ -90,7 +90,7 @@ it("browses a five-level folder and collapses its ancestor branch", () => {
     screen.getByRole("button", { name: "Camp 6" }).getAttribute("aria-current"),
   ).toBe("page");
 });
-it("counts descendant media consistently after a nested-folder move", () => {
+it("applySessionAction_NestedFolderMove_CountsDescendantMediaConsistently", () => {
   const data = createLibrary();
   expect(descendantFolderIds(data.folders, "alpine").has("alpine-camp")).toBe(
     true,
@@ -115,7 +115,7 @@ it("counts descendant media consistently after a nested-folder move", () => {
   expect(next.folders.find((f) => f.id === "coast")?.count).toBe(25);
   expect(next.items.length).toBe(72);
 });
-it("provides eight real levels with media in the deepest folder", () => {
+it("createLibrary_EightLevelLibrary_ProvidesMediaInDeepestFolder", () => {
   const data = createLibrary(72, 8);
   let depth = 1,
     folder = data.folders.find((f) => f.id === "alpine-originals")!;
