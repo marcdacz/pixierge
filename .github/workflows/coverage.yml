@@ -252,3 +252,48 @@ jobs:
           path: .local/desktop-e2e/
           if-no-files-found: ignore
           retention-days: 7
+
+  unit-tests:
+    name: Unit tests
+    needs: [frontend-coverage, rust-unit, rust-coverage]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify required unit children
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/check-aggregate.mjs --required frontend-coverage rust-unit rust-coverage
+
+  integration-tests:
+    name: Integration tests
+    needs: [rust-integration, rust-coverage]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify required integration children
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/check-aggregate.mjs --required rust-integration rust-coverage
+
+  e2e-tests:
+    name: E2E tests
+    needs: [browser-e2e, native-macos-e2e]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify required E2E children
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/check-aggregate.mjs --required browser-e2e native-macos-e2e

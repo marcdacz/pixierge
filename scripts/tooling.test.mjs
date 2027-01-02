@@ -25,6 +25,7 @@ import {
   hasPerformanceMeasurement,
 } from "./validate.mjs";
 import { toolFailureMessage } from "./lint-rust.mjs";
+import { aggregateFailures } from "./check-aggregate.mjs";
 
 const scriptPath = fileURLToPath(
   new URL("./coverage-policy.mjs", import.meta.url),
@@ -2021,6 +2022,33 @@ mod tests {
   assert.equal(ranges.length, 1);
   assert.equal(ranges[0][0], 7); // starts at #[cfg(test)]
   assert.ok(ranges[0][1] >= 13); // ends at or after closing brace
+});
+
+test("aggregateFailures_AllRequiredChildrenSucceeded_ReturnsEmpty", () => {
+  assert.deepEqual(
+    aggregateFailures(
+      { search: { result: "success" }, thumbnails: { result: "success" } },
+      ["search", "thumbnails"],
+    ),
+    [],
+  );
+});
+
+test("aggregateFailures_FailedCancelledSkippedOrMissingChild_ReportsFailure", () => {
+  const needs = {
+    failed: { result: "failure" },
+    cancelled: { result: "cancelled" },
+    skipped: { result: "skipped" },
+  };
+  assert.deepEqual(
+    aggregateFailures(needs, ["failed", "cancelled", "skipped", "missing"]),
+    [
+      "failed: failure",
+      "cancelled: cancelled",
+      "skipped: skipped",
+      "missing: missing",
+    ],
+  );
 });
 
 test("toolFailureMessage_MissingRustupAndComponents_ReportsActionableErrors", () => {
