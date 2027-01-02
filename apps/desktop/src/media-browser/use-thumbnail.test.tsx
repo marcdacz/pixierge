@@ -17,7 +17,7 @@ const baseItem: MediaItem = {
 };
 
 describe("useThumbnail", () => {
-  it("returns thumbnail url when no sourceFile or previewId", () => {
+  it("useThumbnail_WithoutSourceFileOrPreviewId_ReturnsThumbnailUrl", () => {
     const cache = {} as ThumbnailCache;
     const { result } = renderHook(() => useThumbnail(baseItem, cache));
 
@@ -25,7 +25,7 @@ describe("useThumbnail", () => {
     expect(result.current.error).toBe(false);
   });
 
-  it("acquires thumbnail when sourceFile provided", async () => {
+  it("useThumbnail_SourceFileProvided_AcquiresThumbnail", async () => {
     const itemWithSourceFile = {
       ...baseItem,
       sourceFile: new File(["test"], "test.jpg", { type: "image/jpeg" }),
@@ -52,7 +52,7 @@ describe("useThumbnail", () => {
     expect(cache.acquire).toHaveBeenCalledWith(itemWithSourceFile.sourceFile);
   });
 
-  it("acquires and resolves preview when previewId provided", async () => {
+  it("useThumbnail_PreviewIdProvided_AcquiresAndResolvesPreview", async () => {
     const itemWithPreview = {
       ...baseItem,
       previewId: "p1",
@@ -79,7 +79,7 @@ describe("useThumbnail", () => {
     });
   });
 
-  it("sets error with CatalogError code on preview rejection", async () => {
+  it("useThumbnail_PreviewRejectedWithCatalogError_SetsErrorWithCatalogErrorCode", async () => {
     const itemWithPreview = {
       ...baseItem,
       previewId: "p1",
@@ -113,7 +113,7 @@ describe("useThumbnail", () => {
     });
   });
 
-  it("sets PREVIEW_FAILED reason for non-CatalogError rejection", async () => {
+  it("useThumbnail_NonCatalogErrorRejection_SetsPreviewFailedReason", async () => {
     const itemWithPreview = {
       ...baseItem,
       previewId: "p1",
@@ -141,7 +141,7 @@ describe("useThumbnail", () => {
     });
   });
 
-  it("handles unmount before promise rejection", async () => {
+  it("useThumbnail_UnmountBeforePromiseRejection_ReleasesLeaseWithoutErrors", async () => {
     const itemWithPreview = {
       ...baseItem,
       previewId: "p1",
