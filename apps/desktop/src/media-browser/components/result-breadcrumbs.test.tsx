@@ -4,24 +4,24 @@ import { ResultBreadcrumbs, fitTrailSegments } from "./result-breadcrumbs";
 import type { FolderTrailSegment } from "../catalog-bridge";
 
 describe("fitTrailSegments", () => {
-  it("returns 1 when length is 1", () => {
+  it("fitTrailSegments_SingleSegment_ReturnsOne", () => {
     expect(fitTrailSegments([0], 1000)).toBe(1);
   });
 
-  it("returns all when total fits", () => {
+  it("fitTrailSegments_TotalFits_ReturnsAllSegments", () => {
     expect(fitTrailSegments([100, 100], 300)).toBe(2);
     expect(fitTrailSegments([100, 100, 100], 500)).toBe(3);
   });
 
-  it("returns 2 when total exceeds and only 2 fit", () => {
+  it("fitTrailSegments_TotalExceedsAndTwoFit_ReturnsTwo", () => {
     expect(fitTrailSegments([100, 100, 100], 230)).toBe(2);
   });
 
-  it("returns 1 when only destination fits", () => {
+  it("fitTrailSegments_OnlyDestinationFits_ReturnsOne", () => {
     expect(fitTrailSegments([100, 300], 200)).toBe(1);
   });
 
-  it("returns correct count for complex case", () => {
+  it("fitTrailSegments_ComplexSegments_ReturnsCorrectCount", () => {
     expect(fitTrailSegments([200, 150, 100, 150, 100], 400)).toBe(3);
   });
 });
@@ -33,7 +33,7 @@ describe("ResultBreadcrumbs", () => {
     { id: "dest", name: "Vacation" },
   ];
 
-  it("renders destination button and ancestor buttons", () => {
+  it("ResultBreadcrumbs_RenderSegments_RendersDestinationAndAncestorButtons", () => {
     const onSelect = vi.fn();
     render(
       <ResultBreadcrumbs
@@ -47,7 +47,7 @@ describe("ResultBreadcrumbs", () => {
     expect(screen.getByText("Collection")).toBeTruthy();
   });
 
-  it("clicking destination calls onSelect with destination=true", () => {
+  it("ResultBreadcrumbs_ClickDestination_CallsOnSelectWithDestinationTrue", () => {
     const onSelect = vi.fn();
     render(
       <ResultBreadcrumbs
@@ -60,7 +60,7 @@ describe("ResultBreadcrumbs", () => {
     expect(onSelect).toHaveBeenCalledWith("dest", true);
   });
 
-  it("clicking ancestor calls onSelect with destination=false", () => {
+  it("ResultBreadcrumbs_ClickAncestor_CallsOnSelectWithDestinationFalse", () => {
     const onSelect = vi.fn();
     render(
       <ResultBreadcrumbs
@@ -73,7 +73,7 @@ describe("ResultBreadcrumbs", () => {
     expect(onSelect).toHaveBeenCalledWith("parent", false);
   });
 
-  it("shows overflow control with many long segments", () => {
+  it("ResultBreadcrumbs_ManyLongSegments_ShowsOverflowControl", () => {
     const onSelect = vi.fn();
     const longSegments: FolderTrailSegment[] = [];
     for (let i = 0; i < 25; i++) {
@@ -93,7 +93,7 @@ describe("ResultBreadcrumbs", () => {
     expect(overflowBtn).toBeTruthy();
   });
 
-  it("clicking overflow opens popover and selecting closes it", () => {
+  it("ResultBreadcrumbs_ClickOverflowAndSelect_OpensPopoverAndClosesOnSelection", () => {
     const onSelect = vi.fn();
     const longSegments: FolderTrailSegment[] = [];
     for (let i = 0; i < 25; i++) {
@@ -121,7 +121,7 @@ describe("ResultBreadcrumbs", () => {
     expect(onSelect).toHaveBeenCalled();
   });
 
-  it("pointerdown outside closes popover", () => {
+  it("ResultBreadcrumbs_PointerDownOutside_ClosesPopover", () => {
     const onSelect = vi.fn();
     const longSegments: FolderTrailSegment[] = [];
     for (let i = 0; i < 25; i++) {
@@ -146,7 +146,7 @@ describe("ResultBreadcrumbs", () => {
     expect(popover).toBeNull();
   });
 
-  it("pressing Escape closes popover", () => {
+  it("ResultBreadcrumbs_PressEscape_ClosesPopover", () => {
     const onSelect = vi.fn();
     const longSegments: FolderTrailSegment[] = [];
     for (let i = 0; i < 25; i++) {
@@ -174,7 +174,7 @@ describe("ResultBreadcrumbs", () => {
     expect(popover).toBeNull();
   });
 
-  it("handles ResizeObserver callback", () => {
+  it("ResultBreadcrumbs_ResizeObserverCallback_KeepsButtonsRendered", () => {
     const captured: { cb?: (entries: unknown, observer: unknown) => void } = {};
 
     class MockResizeObserver {
@@ -239,7 +239,7 @@ describe("ResultBreadcrumbs", () => {
     }
   });
 
-  it("closes popover on outside pointerdown", () => {
+  it("ResultBreadcrumbs_OutsidePointerDown_ClosesPopover", () => {
     const onSelect = vi.fn();
     const longSegments: FolderTrailSegment[] = [];
     for (let i = 0; i < 25; i++) {
