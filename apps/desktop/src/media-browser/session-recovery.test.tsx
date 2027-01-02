@@ -22,7 +22,7 @@ async function deleteOne(adapter?: LibraryAdapter) {
   await screen.findByRole("button", { name: "Undo" });
   return view;
 }
-it("undo restores browsing after a replacement folder fails to read", async () => {
+it("MediaBrowser_UndoAfterFailedFolderRead_RestoresBrowsing", async () => {
   const view = await deleteOne();
   fireEvent.change(view.container.querySelector('input[type="file"]')!, {
     target: {
@@ -38,7 +38,7 @@ it("undo restores browsing after a replacement folder fails to read", async () =
     screen.queryByRole("heading", { name: "We couldn’t open this folder" }),
   ).toBeNull();
 });
-it("undo cancels a pending replacement and ignores its late result", async () => {
+it("MediaBrowser_PendingReplacementFolder_CancelsAndIgnoresLateResult", async () => {
   let finish!: (library: ReturnType<typeof createLibrary>) => void;
   await deleteOne({
     chooseFolder: () =>
@@ -59,7 +59,7 @@ it("undo cancels a pending replacement and ignores its late result", async () =>
   expect(screen.getAllByText("1 image").length).toBeGreaterThan(0);
   expect(screen.queryByText("12 images")).toBeNull();
 });
-it("seeds preview selection only from images matching the initial search", () => {
+it("MediaBrowser_SelectionPreviewWithInitialSearch_SeedsOnlyMatchingImages", () => {
   render(<MediaBrowser initialSearch="Still water" selectionPreview />);
   expect(screen.getByRole("heading", { name: "1 selected" })).toBeTruthy();
   expect(
