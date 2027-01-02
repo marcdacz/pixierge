@@ -17,7 +17,7 @@ import type {
   SearchItemsPayload,
 } from "./catalog-bridge";
 
-// PX-03-T03: production session + bridge + UI against a stubbed host at the
+// Production session + bridge + UI against a stubbed host at the
 // IPC boundary only. The fixture mirrors the approved contract tree plus a
 // folder with paged direct items.
 
@@ -529,7 +529,7 @@ async function openAlpine() {
 }
 
 describe("catalog scoped search", () => {
-  it("searches the selected subtree, keeps same-name IDs distinct and restores direct browse on clear", async () => {
+  it("MediaBrowserSession_SearchSelectedSubtreeKeepingSameNameIdsDistinct_RestoresDirectBrowseOnClear", async () => {
     renderCatalog();
     await openAlpine();
     fireEvent.change(searchBox(), { target: { value: "mountain" } });
@@ -591,7 +591,7 @@ describe("catalog scoped search", () => {
     expect(host.searchCalls.length).toBe(count);
   });
 
-  it("splits a quoted folder clause into folderPattern and filename text", async () => {
+  it("MediaBrowserSession_ParseQuotedFolderClause_SplitsIntoFolderPatternAndFilenameText", async () => {
     renderCatalog();
     await openAlpine();
     fireEvent.change(searchBox(), {
@@ -610,7 +610,7 @@ describe("catalog scoped search", () => {
     });
   });
 
-  it("discards an out-of-order response after the query changed", async () => {
+  it("MediaBrowserSession_ChangeQueryWhileResponsePending_DiscardsOutOfOrderResponse", async () => {
     renderCatalog();
     await openAlpine();
     const first = deferred<SearchItemsPayload>();
@@ -656,7 +656,7 @@ describe("catalog scoped search", () => {
     ).toBeNull();
   });
 
-  it("clears a pending search response and returns to direct browse", async () => {
+  it("MediaBrowserSession_ClearPendingSearchResponse_ReturnsToDirectBrowse", async () => {
     renderCatalog();
     await openAlpine();
     const stale = deferred<SearchItemsPayload>();
@@ -693,7 +693,7 @@ describe("catalog scoped search", () => {
     expect(host.searchCalls.length).toBe(count);
   });
 
-  it("re-scopes the active query on a folder change and discards the earlier folder response", async () => {
+  it("MediaBrowserSession_ChangeFolderDuringSearch_RescopesActiveQueryAndDiscardsEarlierResponse", async () => {
     renderCatalog();
     await openAlpine();
     const alpineResponse = deferred<SearchItemsPayload>();
@@ -737,7 +737,7 @@ describe("catalog scoped search", () => {
     expect(screen.getByTestId("search-scope").textContent).toContain("Café");
   });
 
-  it("retries a failed first search load without losing the query", async () => {
+  it("MediaBrowserSession_FailedFirstSearchLoad_RetriesWithoutLosingQuery", async () => {
     renderCatalog();
     await openAlpine();
     host.searchImpl = (_args, call) => {
@@ -778,7 +778,7 @@ describe("catalog scoped search", () => {
     ).toBeNull();
   });
 
-  it("keeps valid results on a next-page failure and retries the same cursor without duplicates", async () => {
+  it("MediaBrowserSession_NextPageLoadFails_KeepsValidResultsAndRetriesSameCursorWithoutDuplicates", async () => {
     renderCatalog();
     await openAlpine();
     const pageOne: SearchItemsPayload = {
@@ -849,7 +849,7 @@ describe("catalog scoped search", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
-  it("keeps a pending search load when selecting the current folder", async () => {
+  it("MediaBrowserSession_SelectCurrentFolderWithPendingSearch_KeepsPendingSearchLoad", async () => {
     renderCatalog();
     await openAlpine();
     const pending = deferred<SearchItemsPayload>();
@@ -881,7 +881,7 @@ describe("catalog scoped search", () => {
     expect(screen.getByText("1 match")).toBeTruthy();
   });
 
-  it("keeps a pending search load when opening another folder fails", async () => {
+  it("MediaBrowserSession_OpenOtherFolderFailsWithPendingSearch_KeepsPendingSearchLoad", async () => {
     renderCatalog();
     await openAlpine();
     const pending = deferred<SearchItemsPayload>();
@@ -918,7 +918,7 @@ describe("catalog scoped search", () => {
     expect(screen.getByTestId("search-scope").textContent).toContain("Alpine");
   });
 
-  it("does not restore an old subtree snapshot after a scope change rejects a query", async () => {
+  it("MediaBrowserSession_ScopeChangeQueryRejected_DoesNotRestoreOldSubtreeSnapshot", async () => {
     renderCatalog();
     await openAlpine();
     const cafePending = deferred<SearchItemsPayload>();
@@ -966,7 +966,7 @@ describe("catalog scoped search", () => {
     });
   });
 
-  it("ignores a deferred continuation that resolves after the query changes", async () => {
+  it("MediaBrowserSession_QueryChangesWhileContinuationPending_IgnoresDeferredContinuation", async () => {
     renderCatalog();
     await openAlpine();
     const continuation = deferred<SearchItemsPayload>();
@@ -1025,7 +1025,7 @@ describe("catalog scoped search", () => {
     expect(screen.getByTestId("search-scope").textContent).toContain("Alpine");
   });
 
-  it("ignores a deferred continuation that resolves after the folder scope changes", async () => {
+  it("MediaBrowserSession_FolderScopeChangesWhileContinuationPending_IgnoresDeferredContinuation", async () => {
     renderCatalog();
     await openAlpine();
     const continuation = deferred<SearchItemsPayload>();
@@ -1083,7 +1083,7 @@ describe("catalog scoped search", () => {
     expect(screen.getByTestId("search-scope").textContent).toContain("Café");
   });
 
-  it("reloads page one at the current revision on STALE_CURSOR instead of retrying the obsolete cursor", async () => {
+  it("MediaBrowserSession_StaleCursorOnLoadMore_ReloadsFirstPageAtCurrentRevision", async () => {
     renderCatalog();
     await openAlpine();
     const fresh: SearchItemsPayload = {
@@ -1144,7 +1144,7 @@ describe("catalog scoped search", () => {
     expect(host.searchCalls.length).toBe(count);
   });
 
-  it("announces search status, disables search during selection and distinguishes no matches", async () => {
+  it("MediaBrowserSession_SearchStatusSelectionAndNoMatch_AnnouncesDisablesSearchInputAndDistinguishesEmptyResults", async () => {
     renderCatalog();
     await openAlpine();
     const response = deferred<SearchItemsPayload>();
@@ -1216,7 +1216,7 @@ describe("catalog scoped search", () => {
     );
   });
 
-  it("keeps the current valid results and shows a query error for INVALID_REQUEST", async () => {
+  it("MediaBrowserSession_InvalidRequestQueryError_KeepsCurrentValidResults", async () => {
     renderCatalog();
     await openAlpine();
     host.searchImpl = (_args, call) => {
@@ -1256,7 +1256,7 @@ describe("catalog scoped search", () => {
 });
 
 describe("result breadcrumbs, reveal and back to search", () => {
-  it("distinguishes duplicate result buttons by folder path for assistive technology", async () => {
+  it("MediaBrowserSession_DuplicateResultButtons_DistinguishesByFolderPathForAssistiveTechnology", async () => {
     const alpineCopy = item(
       "0193b1a4-aaaa-7aaa-8aaa-aaaaaaaaaaa1",
       ALPINE,
@@ -1299,7 +1299,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     ).toBeTruthy();
   });
 
-  it("collapses a wide result trail behind a keyboard-accessible overflow", async () => {
+  it("ResultBreadcrumbs_WideResultTrail_CollapsesBehindKeyboardAccessibleOverflow", async () => {
     const segments = [
       { id: "root", name: "Pictures and long library root name" },
       { id: "one", name: "Expedition originals north face" },
@@ -1349,7 +1349,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(onSelect).toHaveBeenLastCalledWith("five", true);
   });
 
-  it("opens the destination with a bounded exact-ID locate window and never selects it", async () => {
+  it("MediaBrowserSession_OpenDestinationFromSearchResult_LocatesWithBoundedExactIdWindowAndNeverSelects", async () => {
     host.searchImpl = () => ({
       items: [ITEM_LATE],
       nextCursor: null,
@@ -1399,7 +1399,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(screen.getByRole("button", { name: /Back to search/ })).toBeTruthy();
   });
 
-  it("reveals a present photo past the former browse budget and keeps adjacent windows accessible", async () => {
+  it("MediaBrowserSession_RevealPhotoPastBrowseBudget_KeepsAdjacentWindowsAccessible", async () => {
     const earlier = item(
       "0193b1a4-1111-7111-8111-111111111111",
       LATER,
@@ -1538,7 +1538,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     });
   });
 
-  it("keeps the folder with explicit feedback when the exact item no longer belongs, without name substitution", async () => {
+  it("MediaBrowserSession_ExactItemNoLongerInFolder_KeepsFolderWithFeedbackWithoutNameSubstitution", async () => {
     const sameNameDifferentId = item(
       "0193b1a4-2222-7222-8222-222222222222",
       LATER,
@@ -1610,7 +1610,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(screen.getByRole("button", { name: /Back to search/ })).toBeTruthy();
   });
 
-  it("offers Retry when locate fails and retries the exact item query", async () => {
+  it("MediaBrowserSession_LocateFailure_OffersRetryAndRetriesExactItemQuery", async () => {
     host.searchImpl = () => ({
       items: [ITEM_LATE],
       nextCursor: null,
@@ -1662,7 +1662,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     ).toHaveLength(0);
   });
 
-  it("cancels a pending locate when another folder is selected", async () => {
+  it("MediaBrowserSession_SelectAnotherFolderWithPendingLocate_CancelsPendingLocate", async () => {
     const held = deferred<Record<string, unknown>>();
     host.searchImpl = () => ({
       items: [ITEM_LATE],
@@ -1715,7 +1715,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("opens an ancestor as ordinary browsing", async () => {
+  it("MediaBrowserSession_OpenAncestorBreadcrumb_OpensAsOrdinaryBrowsing", async () => {
     host.searchImpl = () => ({
       items: [ITEM_C],
       nextCursor: null,
@@ -1748,7 +1748,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(screen.getByRole("button", { name: /Back to search/ })).toBeTruthy();
   });
 
-  it("restores the applied wildcard query and focuses the same later-page result via locate after a revision change", async () => {
+  it("MediaBrowserSession_ReturnToSearchAfterRevisionChange_RestoresWildcardQueryAndFocusesSameResult", async () => {
     const query = 'folder:"Alp*" mountain';
     host.searchImpl = () => ({
       items: [ITEM_C],
@@ -1816,7 +1816,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(screen.queryByRole("button", { name: /Back to search/ })).toBeNull();
   });
 
-  it("saves the applied query when a retained result is opened during a new draft", async () => {
+  it("MediaBrowserSession_OpenRetainedResultDuringNewDraft_SavesAppliedQuery", async () => {
     host.searchImpl = () =>
       ({
         items: [ITEM_A],
@@ -1860,7 +1860,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(host.searchCalls).toHaveLength(1);
   });
 
-  it("keeps Back to search available when reopening the original scope fails", async () => {
+  it("MediaBrowserSession_ReopenOriginalScopeFails_KeepsBackToSearchAvailable", async () => {
     host.searchImpl = () => ({
       items: [ITEM_C],
       nextCursor: null,
@@ -1921,7 +1921,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(screen.queryByRole("button", { name: /Back to search/ })).toBeNull();
   });
 
-  it("restores a late search result with one locate window and navigates adjacent windows on both sides", async () => {
+  it("MediaBrowserSession_ReturnToSearchFromLocatedResult_RestoresWithOneLocateWindowAndNavigatesAdjacentWindows", async () => {
     const earlierResult = item(
       "0193b1a4-1111-7111-8111-111111111111",
       LATER,
@@ -2105,7 +2105,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(host.searchCalls).toHaveLength(1);
   });
 
-  it("reloads the refreshed first page when locate reports the result no longer belongs", async () => {
+  it("MediaBrowserSession_LocateReportsResultNoLongerBelongs_ReloadsRefreshedFirstPage", async () => {
     host.searchImpl = (_args, call) => {
       if (call === 0) {
         return {
@@ -2182,7 +2182,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     });
   });
 
-  it("re-locates a surviving late search anchor after a stale adjacent cursor", async () => {
+  it("MediaBrowserSession_StaleAdjacentCursorInSearchMode_RelocatesSurvivingLateSearchAnchor", async () => {
     const earlier = item(
       "0193b1a4-1111-7111-8111-111111111111",
       YEAR,
@@ -2337,7 +2337,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     expect(host.searchCalls).toHaveLength(1);
   });
 
-  it("falls back to refreshed page one with missing feedback when a stale search anchor is gone", async () => {
+  it("MediaBrowserSession_StaleSearchAnchorGone_FallsBackToRefreshedFirstPageWithMissingFeedback", async () => {
     let searchCall = 0;
     host.searchImpl = () => {
       searchCall += 1;
@@ -2439,7 +2439,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     ).toHaveLength(2);
   });
 
-  it("re-locates a surviving late browse anchor after a stale adjacent cursor", async () => {
+  it("MediaBrowserSession_StaleAdjacentCursorInBrowseMode_RelocatesSurvivingLateBrowseAnchor", async () => {
     const later = item(
       "0193b1a4-2222-7222-8222-222222222222",
       LATER,
@@ -2560,7 +2560,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     ).toHaveLength(0);
   });
 
-  it("falls back to refreshed browse page one with missing feedback when a stale browse anchor is gone", async () => {
+  it("MediaBrowserSession_StaleBrowseAnchorGone_FallsBackToRefreshedBrowseFirstPageWithMissingFeedback", async () => {
     const early = item(
       "0193b1a4-3333-7333-8333-333333333333",
       LATER,
@@ -2662,7 +2662,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     ).toHaveLength(1);
   });
 
-  it("updates anchored browse rows and controls together on a deferred terminal refresh", async () => {
+  it("MediaBrowserSession_DeferredTerminalRefresh_UpdatesAnchoredBrowseRowsAndControlsTogether", async () => {
     const later = item(
       "0193b1a4-2222-7222-8222-222222222222",
       LATER,
@@ -2835,7 +2835,7 @@ describe("result breadcrumbs, reveal and back to search", () => {
     ).toHaveLength(0);
   });
 
-  it("clears anchored browse controls and falls back to refreshed page one when a terminal refresh loses the anchor", async () => {
+  it("MediaBrowserSession_TerminalRefreshLosesAnchor_ClearsAnchoredControlsAndFallsBackToRefreshedFirstPage", async () => {
     const early = item(
       "0193b1a4-3333-7333-8333-333333333333",
       LATER,
