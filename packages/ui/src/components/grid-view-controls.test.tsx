@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { GridViewControls, PhotoModeToggle } from "./grid-view-controls";
 
 describe("GridViewControls", () => {
-  it("renders thumbnail size input with correct aria-label", () => {
+  it("GridViewControls_ThumbnailSizeInput_RendersWithCorrectAriaLabel", () => {
     render(
       <GridViewControls
         photosOnly={false}
@@ -17,7 +17,7 @@ describe("GridViewControls", () => {
     expect((input as HTMLInputElement).type).toBe("range");
   });
 
-  it("calls onSize with new value on range change", () => {
+  it("GridViewControls_RangeChange_CallsOnSizeWithNewValue", () => {
     const onSize = vi.fn();
     render(
       <GridViewControls
@@ -34,7 +34,7 @@ describe("GridViewControls", () => {
 });
 
 describe("PhotoModeToggle", () => {
-  it("shows correct aria-label based on photosOnly prop", () => {
+  it("PhotoModeToggle_PhotosOnlyProp_ShowsCorrectAriaLabel", () => {
     const { rerender } = render(
       <PhotoModeToggle photosOnly={false} onToggle={vi.fn()} />,
     );
@@ -44,7 +44,7 @@ describe("PhotoModeToggle", () => {
     expect(screen.getByLabelText("Show filenames")).toBeDefined();
   });
 
-  it("toggles aria-pressed and calls onToggle", () => {
+  it("PhotoModeToggle_ButtonClick_TogglesAriaPressedAndCallsOnToggle", () => {
     const onToggle = vi.fn();
     const { rerender } = render(
       <PhotoModeToggle photosOnly={false} onToggle={onToggle} />,
