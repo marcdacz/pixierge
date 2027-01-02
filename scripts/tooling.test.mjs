@@ -156,7 +156,7 @@ function assertReportFile(dir) {
   return report;
 }
 
-test("parseRatio parses valid rational strings", () => {
+test("parseRatio_ValidRationalStrings_ParsesSuccessfully", () => {
   assert.deepEqual(parseRatio("9/10"), { num: 9, den: 10 });
   assert.deepEqual(parseRatio("1864/2316"), { num: 1864, den: 2316 });
   assert.equal(parseRatio("invalid"), null);
@@ -164,7 +164,7 @@ test("parseRatio parses valid rational strings", () => {
   assert.equal(parseRatio(null), null);
 });
 
-test("productionLanguage identifies frontend and rust files", () => {
+test("productionLanguage_FrontendAndRustFiles_ReturnsExpectedLanguage", () => {
   assert.equal(
     productionLanguage("apps/desktop/src/component.tsx"),
     "frontend",
@@ -188,7 +188,7 @@ test("productionLanguage identifies frontend and rust files", () => {
   assert.equal(productionLanguage("search_perf.rs"), null);
 });
 
-test("parseChangedLines extracts ranges from modified files", () => {
+test("parseChangedLines_ModifiedFiles_ExtractsRanges", () => {
   const diffText = `diff --git a/apps/desktop/src/component.tsx b/apps/desktop/src/component.tsx
 index 1234567..abcdefg 100644
 --- a/apps/desktop/src/component.tsx
@@ -214,7 +214,7 @@ index 1234567..abcdefg 100644
   assert.equal(result[1].end, 27);
 });
 
-test("parseChangedLines handles new files", () => {
+test("parseChangedLines_NewFile_ExtractsRanges", () => {
   const diffText = `diff --git a/apps/desktop/src/newfile.ts b/apps/desktop/src/newfile.ts
 new file mode 100644
 --- /dev/null
@@ -233,7 +233,7 @@ new file mode 100644
   assert.equal(result[0].end, 5);
 });
 
-test("parseChangedLines skips deleted files", () => {
+test("parseChangedLines_DeletedFiles_ReturnsEmptyResult", () => {
   const diffText = `diff --git a/apps/desktop/src/deleted.ts b/apps/desktop/src/deleted.ts
 deleted file mode 100644
 --- a/apps/desktop/src/deleted.ts
@@ -248,7 +248,7 @@ deleted file mode 100644
   assert.equal(result.length, 0);
 });
 
-test("coverage policy passes with 90% exact (18/20)", () => {
+test("coveragePolicy_ExactNinetyPercent_Passes", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     // Create a file with 20 lines
@@ -318,7 +318,7 @@ test("coverage policy passes with 90% exact (18/20)", () => {
   }
 });
 
-test("coverage policy passes with 19/20 changed lines", () => {
+test("coveragePolicy_NineteenOfTwentyChangedLines_Passes", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -387,7 +387,7 @@ test("coverage policy passes with 19/20 changed lines", () => {
   }
 });
 
-test("coverage policy fails with 17/20 below 90%", () => {
+test("coveragePolicy_SeventeenOfTwentyChangedLines_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -452,7 +452,7 @@ test("coverage policy fails with 17/20 below 90%", () => {
   }
 });
 
-test("coverage policy zero eligible with comment-only change", () => {
+test("coveragePolicy_CommentOnlyChange_PassesWithZeroEligible", () => {
   const { dir } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -532,7 +532,7 @@ test("coverage policy zero eligible with comment-only change", () => {
   }
 });
 
-test("coverage policy fails with untracked new file below 90%", () => {
+test("coveragePolicy_UntrackedNewFileBelowFloor_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     // Create untracked file with production code
@@ -580,7 +580,7 @@ test("coverage policy fails with untracked new file below 90%", () => {
   }
 });
 
-test("coverage policy frontend lines floor fails", () => {
+test("coveragePolicy_FrontendLinesBelowFloor_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -639,7 +639,7 @@ test("coverage policy frontend lines floor fails", () => {
   }
 });
 
-test("coverage policy frontend branches floor fails", () => {
+test("coveragePolicy_FrontendBranchesBelowFloor_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -698,7 +698,7 @@ test("coverage policy frontend branches floor fails", () => {
   }
 });
 
-test("coverage policy rust totals fail even when frontend passes", () => {
+test("coveragePolicy_RustTotalsBelowFloor_FailsEvenWhenFrontendPasses", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -757,7 +757,7 @@ test("coverage policy rust totals fail even when frontend passes", () => {
   }
 });
 
-test("coverage policy rust 900/1000 passes", () => {
+test("coveragePolicy_RustTotalsExactNinetyPercent_Passes", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -820,7 +820,7 @@ test("coverage policy rust 900/1000 passes", () => {
   }
 });
 
-test("coverage policy active exception passes with exceptionsApplied", () => {
+test("coveragePolicy_ActiveException_PassesWithExceptionsApplied", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -901,7 +901,7 @@ test("coverage policy active exception passes with exceptionsApplied", () => {
   }
 });
 
-test("coverage policy exception for different line still fails", () => {
+test("coveragePolicy_ExceptionForDifferentLine_StillFails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -981,7 +981,7 @@ test("coverage policy exception for different line still fails", () => {
   }
 });
 
-test("coverage policy covered line with exception not in exceptionsApplied", () => {
+test("coveragePolicy_CoveredLineWithException_NotRecordedInExceptionsApplied", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1056,7 +1056,7 @@ test("coverage policy covered line with exception not in exceptionsApplied", () 
   }
 });
 
-test("coverage policy expired exception fails", () => {
+test("coveragePolicy_ExpiredException_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1127,7 +1127,7 @@ test("coverage policy expired exception fails", () => {
   }
 });
 
-test("coverage policy invalid exception fails", () => {
+test("coveragePolicy_InvalidException_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1199,7 +1199,7 @@ test("coverage policy invalid exception fails", () => {
   }
 });
 
-test("coverage policy exception path language mismatch fails", () => {
+test("coveragePolicy_ExceptionPathLanguageMismatch_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1271,7 +1271,7 @@ test("coverage policy exception path language mismatch fails", () => {
   }
 });
 
-test("coverage policy frontend-only passes without rust report", () => {
+test("coveragePolicy_FrontendOnlyWithoutRustReport_Passes", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1338,7 +1338,7 @@ test("coverage policy frontend-only passes without rust report", () => {
   }
 });
 
-test("coverage policy rust-only without rust report fails", () => {
+test("coveragePolicy_RustOnlyWithoutRustReport_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1376,7 +1376,7 @@ test("coverage policy rust-only without rust report fails", () => {
   }
 });
 
-test("coverage policy invalid --language exits 1", () => {
+test("coveragePolicy_InvalidLanguage_ExitsWithOne", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     writeFrontendCoverage(dir, {}, {});
@@ -1397,7 +1397,7 @@ test("coverage policy invalid --language exits 1", () => {
   }
 });
 
-test("coverage policy fails when config missing", () => {
+test("coveragePolicy_MissingConfiguration_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     writeFrontendCoverage(dir, {}, {});
@@ -1413,7 +1413,7 @@ test("coverage policy fails when config missing", () => {
   }
 });
 
-test("coverage policy fails when frontend report missing", () => {
+test("coveragePolicy_MissingFrontendReport_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, ".local/coverage/rust"), { recursive: true });
@@ -1432,7 +1432,7 @@ test("coverage policy fails when frontend report missing", () => {
   }
 });
 
-test("coverage policy fails when base missing", () => {
+test("coveragePolicy_MissingBaseReference_Fails", () => {
   const { dir } = makeRepoNoMain();
   try {
     writeFrontendCoverage(dir, {}, {});
@@ -1448,7 +1448,7 @@ test("coverage policy fails when base missing", () => {
   }
 });
 
-test("coverage policy rename with edits attributes new path", () => {
+test("coveragePolicy_RenameWithEdits_AttributesUncoveredLinesToNewPath", () => {
   const { dir } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1538,7 +1538,7 @@ test("coverage policy rename with edits attributes new path", () => {
   }
 });
 
-test("coverage policy deletion does not hide other changes", () => {
+test("coveragePolicy_FileDeletion_DoesNotHideOtherChanges", () => {
   const { dir } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1635,7 +1635,7 @@ test("coverage policy deletion does not hide other changes", () => {
   }
 });
 
-test("coverage policy invalid exception blank reason", () => {
+test("coveragePolicy_BlankReasonException_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1707,7 +1707,7 @@ test("coverage policy invalid exception blank reason", () => {
   }
 });
 
-test("coverage policy invalid exception missing followUp", () => {
+test("coveragePolicy_MissingFollowUpException_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1778,7 +1778,7 @@ test("coverage policy invalid exception missing followUp", () => {
   }
 });
 
-test("coverage policy invalid exception bad calendar date", () => {
+test("coveragePolicy_InvalidCalendarDateException_Fails", () => {
   const { dir, baseCommit } = makeRepo();
   try {
     mkdirSync(join(dir, "apps/desktop/src"), { recursive: true });
@@ -1850,7 +1850,7 @@ test("coverage policy invalid exception bad calendar date", () => {
   }
 });
 
-test("cfgTestRanges handles strings with comment-like sequences", () => {
+test("cfgTestRanges_StringWithCommentLikeCharacters_HandlesCorrectly", () => {
   const source = `
 pub fn test() {
     let path = "a//b";
@@ -1881,7 +1881,7 @@ line2";
   assert.ok(ranges[0][1] >= 18); // ends at or after the closing brace
 });
 
-test("cfgTestRanges ignores cfg(test) in strings and comments", () => {
+test("cfgTestRanges_FakeAttributesInStringsAndComments_Ignored", () => {
   const source = `
 pub fn example() {
     let attr_str = "#[cfg(test)]";
@@ -1904,7 +1904,7 @@ mod tests {
   assert.equal(ranges[0][0], 8); // starts at line 8 (the real #[cfg(test)])
 });
 
-test("cfgTestRanges handles pub fn with cfg(test)", () => {
+test("cfgTestRanges_PubFnAndModWithCfgTest_HandledCorrectly", () => {
   const source = `
 fn helper() {}
 
@@ -1927,7 +1927,7 @@ pub mod test_module {
   assert.ok(ranges[1][1] >= 12); // ends at or after line 12
 });
 
-test("cfgTestRanges handles inner attributes #![...]", () => {
+test("cfgTestRanges_InnerAttributes_HandledCorrectly", () => {
   const source = `
 #![cfg_attr(debug_assertions, allow(dead_code))]
 #![deny(warnings)]
@@ -1949,7 +1949,7 @@ mod tests {
   assert.ok(ranges[0][1] >= 12); // ends at or after closing brace
 });
 
-test("cfgTestRanges handles semicolon item form (mod declarations)", () => {
+test("cfgTestRanges_SemicolonItemForm_HandledCorrectly", () => {
   const source = `
 #[cfg(test)]
 mod search_perf;
@@ -1971,7 +1971,7 @@ mod tests {
   assert.deepEqual(ranges[1], [7, 13]); // mod tests block
 });
 
-test("cfgTestRanges handles raw strings with hash terminators correctly", () => {
+test("cfgTestRanges_RawStringsWithHashTerminators_HandledCorrectly", () => {
   const source = `
 pub fn create_table() {
     let schema = r#"
@@ -2000,7 +2000,7 @@ mod tests {
   assert.ok(ranges[0][1] >= 18); // ends at or after closing brace
 });
 
-test("cfgTestRanges handles nested block comments with braces", () => {
+test("cfgTestRanges_NestedBlockCommentsWithBraces_HandledCorrectly", () => {
   const source = `
 fn main() {
     /* outer comment /* inner comment with { brace } */ still outer { */
@@ -2023,7 +2023,7 @@ mod tests {
   assert.ok(ranges[0][1] >= 13); // ends at or after closing brace
 });
 
-test("tool failure handling for missing rustup and missing components", () => {
+test("toolFailureMessage_MissingRustupAndComponents_ReportsActionableErrors", () => {
   const enoent = {
     error: { code: "ENOENT", message: "spawn rustup ENOENT" },
     status: null,
