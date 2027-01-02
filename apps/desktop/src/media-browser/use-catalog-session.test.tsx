@@ -287,7 +287,7 @@ function envelope(
 beforeEach(() => localStorage.clear());
 
 describe("startup restore", () => {
-  it("reopens the remembered library with a bounded page", async () => {
+  it("useCatalogSession_RememberedLibrary_ReopensWithBoundedPage", async () => {
     localStorage.setItem(LAST_LIBRARY_KEY, "source-b");
     const host = harness({
       status: {
@@ -314,7 +314,7 @@ describe("startup restore", () => {
     });
   });
 
-  it("clears a stale preference and opens the first root", async () => {
+  it("useCatalogSession_StalePreference_ClearsAndOpensFirstRoot", async () => {
     localStorage.setItem(LAST_LIBRARY_KEY, "source-gone");
     const host = harness({
       status: {
@@ -332,7 +332,7 @@ describe("startup restore", () => {
     expect(localStorage.getItem(LAST_LIBRARY_KEY)).toBe("source-a");
   });
 
-  it("shows the Add state for an empty catalog", async () => {
+  it("useCatalogSession_EmptyCatalog_ShowsAddState", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -350,7 +350,7 @@ describe("startup restore", () => {
 });
 
 describe("Add and replacement", () => {
-  it("registers a new folder and starts exactly one explicit scan", async () => {
+  it("useCatalogSession_RegisterFolder_StartsOneExplicitScan", async () => {
     const source = {
       id: "source-c",
       displayName: "Library c",
@@ -397,7 +397,7 @@ describe("Add and replacement", () => {
     ).toEqual({ documentToken: TOKEN });
   });
 
-  it("caches a replacement candidate and confirms without scanning", async () => {
+  it("useCatalogSession_ReplacementCandidate_CachesAndConfirmsWithoutScan", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -456,7 +456,7 @@ describe("Add and replacement", () => {
 });
 
 describe("correlated scan and cancel", () => {
-  it("applies only the visible library's frames, cancels once and retries explicitly", async () => {
+  it("useCatalogSession_LibraryFrames_AppliesVisibleCancelsOnceAndRetries", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -578,7 +578,7 @@ describe("multi-root switching", () => {
       started: started("source-a"),
     });
 
-  it("switches roots from the sidebar and keeps each library's scan state", async () => {
+  it("useCatalogSession_RootSwitch_PreservesEachLibraryScanState", async () => {
     const host = twoRoots();
     const { result } = renderHook(() => useCatalogSession(true, host.bridge));
     await waitFor(() => expect(result.current.root?.sourceId).toBe("source-a"));
@@ -667,7 +667,7 @@ describe("multi-root switching", () => {
     ]);
   });
 
-  it("selects another root from its folder id, exactly like the sidebar", async () => {
+  it("useCatalogSession_FolderIdSelection_SwitchesRootLikeSidebar", async () => {
     const host = twoRoots();
     const { result } = renderHook(() => useCatalogSession(true, host.bridge));
     await waitFor(() => expect(result.current.root?.sourceId).toBe("source-a"));
@@ -678,7 +678,7 @@ describe("multi-root switching", () => {
 });
 
 describe("picker outcomes", () => {
-  it("treats a cancelled picker as a no-op notice", async () => {
+  it("useCatalogSession_CancelledPicker_TreatsAsNoOpNotice", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -701,7 +701,7 @@ describe("picker outcomes", () => {
     ]);
   });
 
-  it("names the overlapping library and opens it without writing", async () => {
+  it("useCatalogSession_OverlappingLibrary_NamesAndOpensWithoutWriting", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -742,7 +742,7 @@ describe("picker outcomes", () => {
     ).toHaveLength(1);
   });
 
-  it("shows a retryable access failure without changing the library", async () => {
+  it("useCatalogSession_AccessFailure_ShowsRetryWithoutChangingLibrary", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -775,7 +775,7 @@ describe("picker outcomes", () => {
 });
 
 describe("unsupported-only diagnostics", () => {
-  it("keeps the approved unsupported count for the distinct empty state", async () => {
+  it("useCatalogSession_UnsupportedImages_KeepsApprovedCountForEmptyState", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -820,7 +820,7 @@ describe("unsupported-only diagnostics", () => {
 });
 
 describe("first import into an empty library", () => {
-  it("leaves the empty phase once the terminal commit is persisted", async () => {
+  it("useCatalogSession_TerminalCommit_PersistedLeavesEmptyPhase", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -927,7 +927,7 @@ describe("first import into an empty library", () => {
 });
 
 describe("nested folder pages", () => {
-  it("loads children only on expand and drops a page from a previous root", async () => {
+  it("useCatalogSession_ExpandFolder_LoadsChildrenAndDropsPriorRootPage", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1025,7 +1025,7 @@ describe("remembered subfolder", () => {
       JSON.stringify({ sourceId, folderId, ancestors: [BRANCH] }),
     );
 
-  it("reopens the remembered folder through its bounded child pages", async () => {
+  it("useCatalogSession_RememberedFolder_ReopensThroughBoundedChildPages", async () => {
     remember();
     const harnessHost = host();
     const { result } = renderHook(() =>
@@ -1053,7 +1053,7 @@ describe("remembered subfolder", () => {
     ).toBe(true);
   });
 
-  it("falls back to the root when the remembered folder is gone", async () => {
+  it("useCatalogSession_MissingRememberedFolder_FallsBackToRoot", async () => {
     remember();
     const harnessHost = host();
     harnessHost.update({ children: {} });
@@ -1066,7 +1066,7 @@ describe("remembered subfolder", () => {
     expect(result.current.error).toBe("");
   });
 
-  it("discards a malformed preference instead of guessing", async () => {
+  it("useCatalogSession_MalformedPreference_DiscardsWithoutGuessing", async () => {
     localStorage.setItem(LAST_FOLDER_KEY, "{not-json");
     const harnessHost = host();
     const { result } = renderHook(() =>
@@ -1077,7 +1077,7 @@ describe("remembered subfolder", () => {
     expect(localStorage.getItem(LAST_FOLDER_KEY)).toBeNull();
   });
 
-  it("ignores a preference that belongs to another library", async () => {
+  it("useCatalogSession_ForeignPreference_Ignores", async () => {
     remember(SOURCE_B);
     const harnessHost = host();
     const { result } = renderHook(() =>
@@ -1088,7 +1088,7 @@ describe("remembered subfolder", () => {
     expect(localStorage.getItem(LAST_FOLDER_KEY)).toBeNull();
   });
 
-  it("stores catalog ids and ancestors, and clears them at the root or a switch", async () => {
+  it("useCatalogSession_CatalogIdsAndAncestors_StoresAndClearsAtRootOrSwitch", async () => {
     const harnessHost = host();
     harnessHost.update({
       status: {
@@ -1178,7 +1178,7 @@ describe("remembered subfolder paging", () => {
       }),
     );
 
-  it("follows the cursor on each known level only", async () => {
+  it("useCatalogSession_KnownLevels_FollowsCursorOnly", async () => {
     remember();
     const harnessHost = host({
       pages: {
@@ -1205,7 +1205,7 @@ describe("remembered subfolder paging", () => {
     ).toHaveLength(5);
   });
 
-  it("falls back when the id is on no page of a known level", async () => {
+  it("useCatalogSession_UnlistedId_FallsBack", async () => {
     remember();
     const harnessHost = host({
       pages: {
@@ -1221,7 +1221,7 @@ describe("remembered subfolder paging", () => {
     expect(result.current.error).toBe("");
   });
 
-  it("stops on a repeated cursor instead of spinning", async () => {
+  it("useCatalogSession_RepeatedCursor_StopsWithoutSpinning", async () => {
     localStorage.setItem(
       LAST_FOLDER_KEY,
       JSON.stringify({ sourceId: SOURCE, folderId: BRANCH, ancestors: [] }),
@@ -1243,7 +1243,7 @@ describe("remembered subfolder paging", () => {
     ).toHaveLength(2);
   });
 
-  it("stops immediately when the restore is cancelled", async () => {
+  it("useCatalogSession_CancelledRestore_StopsImmediately", async () => {
     const harnessHost = host({
       pages: { [SOURCE]: [[child(BRANCH, ROOT)]] },
     });
@@ -1296,7 +1296,7 @@ describe("scan and navigation races", () => {
       jobId,
     );
 
-  it("keeps a terminal that arrives before scan_source returns", async () => {
+  it("useCatalogSession_EarlyTerminal_KeepsBeforeScanSourceReturns", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1332,7 +1332,7 @@ describe("scan and navigation races", () => {
     expect(result.current.scan?.itemsAdded).toBe(4);
   });
 
-  it("does not let a late cancel reply replace a terminal", async () => {
+  it("useCatalogSession_LateCancelReply_DoesNotReplaceTerminal", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1366,7 +1366,7 @@ describe("scan and navigation races", () => {
     expect(result.current.cancelPending).toBe(false);
   });
 
-  it("ignores a superseded job's terminal for the same source", async () => {
+  it("useCatalogSession_SupersededJobTerminal_IgnoredForSameSource", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -1392,7 +1392,7 @@ describe("scan and navigation races", () => {
     expect(result.current.scan?.itemsAdded).toBe(0);
   });
 
-  it("does not let a hidden terminal cancel a root switch", async () => {
+  it("useCatalogSession_HiddenTerminal_DoesNotCancelRootSwitch", async () => {
     let releaseB!: () => void;
     const gateB = new Promise<void>((resolve) => {
       releaseB = resolve;
@@ -1435,7 +1435,7 @@ describe("scan and navigation races", () => {
     expect(result.current.phase).toBe("ready");
   });
 
-  it("publishes only the last folder click when reads reverse", async () => {
+  it("useCatalogSession_ReversedReads_PublishesOnlyLastFolderClick", async () => {
     let releaseX!: () => void;
     const gateX = new Promise<void>((resolve) => {
       releaseX = resolve;
@@ -1497,7 +1497,7 @@ describe("restore budget boundary", () => {
     descendantItemCount: 0,
   });
 
-  it("keeps the preference when the page budget ends the search", async () => {
+  it("useCatalogSession_PageBudgetExhausted_KeepsPreference", async () => {
     localStorage.setItem(
       LAST_FOLDER_KEY,
       JSON.stringify({ sourceId: SOURCE, folderId: TARGET, ancestors: [] }),
@@ -1539,7 +1539,7 @@ describe("restore budget boundary", () => {
 });
 
 describe("operation-local recovery", () => {
-  it("restores cancelled, partial and failed run states from the catalog", async () => {
+  it("useCatalogSession_PersistedRunStates_RestoresCancelledPartialAndFailed", async () => {
     for (const state of ["cancelled", "partial", "failed"] as const) {
       localStorage.clear();
       const host = harness({
@@ -1562,7 +1562,7 @@ describe("operation-local recovery", () => {
     }
   });
 
-  it("keeps partial reasons and a failed reason on the scan", async () => {
+  it("useCatalogSession_ScanState_KeepsPartialReasonsAndFailedReason", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -1623,7 +1623,7 @@ describe("operation-local recovery", () => {
     expect(result.current.error).toBe("");
   });
 
-  it("scopes a failed folder read to that folder and retries it", async () => {
+  it("useCatalogSession_FailedFolderRead_ScopesToFolderAndRetries", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -1709,7 +1709,7 @@ describe("folder recovery ownership", () => {
       ...overrides,
     });
 
-  it("does not let a late child-page failure replace a newer folder's recovery", async () => {
+  it("useCatalogSession_LateChildPageFailure_DoesNotReplaceNewerRecovery", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1757,7 +1757,7 @@ describe("folder recovery ownership", () => {
     });
   });
 
-  it("does not let an unrelated child page clear the current folder's recovery", async () => {
+  it("useCatalogSession_UnrelatedChildPage_DoesNotClearCurrentRecovery", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1793,7 +1793,7 @@ describe("folder recovery ownership", () => {
     );
   });
 
-  it("clears the banner when the failed folder itself finally loads", async () => {
+  it("useCatalogSession_FailedFolderLoad_ClearsBanner", async () => {
     const harnessHost = host({
       itemsError: {
         [BRANCH_B]: {
@@ -1815,7 +1815,7 @@ describe("folder recovery ownership", () => {
     expect(result.current.selected).toBe(BRANCH_B);
   });
 
-  it("keeps the item-read error when the same folder's older child page succeeds", async () => {
+  it("useCatalogSession_OlderChildPageSuccess_KeepsItemReadError", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1870,7 +1870,7 @@ describe("folder recovery ownership", () => {
     ]);
   });
 
-  it("keeps a scan banner when a stale folder read answers afterwards", async () => {
+  it("useCatalogSession_StaleFolderRead_KeepsScanBanner", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -1949,7 +1949,7 @@ describe("focused review follow-ups", () => {
     ],
   });
 
-  it("reconciles a notRunning cancel from the persisted terminal run", async () => {
+  it("useCatalogSession_NotRunningCancel_ReconcilesFromPersistedTerminalRun", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -1973,7 +1973,7 @@ describe("focused review follow-ups", () => {
     expect(result.current.cancelPending).toBe(false);
   });
 
-  it("does not let a superseded terminal refresh clear newer recovery", async () => {
+  it("useCatalogSession_SupersededTerminalRefresh_DoesNotClearNewerRecovery", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -2053,7 +2053,7 @@ describe("focused review follow-ups", () => {
     expect(result.current.recovery).not.toBeNull();
   });
 
-  it("does not publish a late refresh over a newer folder selection", async () => {
+  it("useCatalogSession_LateRefresh_DoesNotPublishOverNewerSelection", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -2124,7 +2124,7 @@ describe("focused review follow-ups", () => {
     ]);
   });
 
-  it("does not let a late refresh failure replace a newer folder error", async () => {
+  it("useCatalogSession_LateRefreshFailure_DoesNotReplaceNewerFolderError", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -2221,7 +2221,7 @@ describe("focused review follow-ups", () => {
     });
   });
 
-  it("loads the last of two reverse-resolving root switches", async () => {
+  it("useCatalogSession_ReversedRootSwitches_LoadsLastSwitch", async () => {
     let releaseFirst!: () => void;
     let releaseSecond!: () => void;
     const first = new Promise<void>((resolve) => {
@@ -2263,7 +2263,7 @@ describe("focused review follow-ups", () => {
     expect(result.current.selected).toBe("root-c");
   });
 
-  it("retries a failed child-folder page instead of the picker", async () => {
+  it("useCatalogSession_FailedChildFolderPage_RetriesPageNotPicker", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -2298,7 +2298,7 @@ describe("focused review follow-ups", () => {
     );
   });
 
-  it("marks a scan:error as unfinalised rather than a saved failure", async () => {
+  it("useCatalogSession_ScanError_MarksUnfinalisedNotSavedFailure", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -2366,7 +2366,7 @@ describe("closure round sequences", () => {
       "job-1",
     );
 
-  it("keeps a terminal delivered during cancel reconciliation", async () => {
+  it("useCatalogSession_TerminalDuringCancelReconciliation_Kept", async () => {
     let releaseRefresh!: () => void;
     let releaseStatus!: () => void;
     const refreshGate = new Promise<void>((resolve) => {
@@ -2407,7 +2407,7 @@ describe("closure round sequences", () => {
     expect(result.current.cancelPending).toBe(false);
   });
 
-  it("does not accept a persisted run with a different run id", async () => {
+  it("useCatalogSession_DifferentRunId_RejectsPersistedRun", async () => {
     const host = harness({
       status: baseStatus(
         { id: "run-other", state: "completed", finishedAt: null },
@@ -2426,7 +2426,7 @@ describe("closure round sequences", () => {
     expect(result.current.cancelPending).toBe(true);
   });
 
-  it("keeps cancel pending while the persisted run is nonterminal", async () => {
+  it("useCatalogSession_NonterminalPersistedRun_KeepsCancelPending", async () => {
     const host = harness({
       status: baseStatus(null, "running", 5),
       folders: [],
@@ -2441,7 +2441,7 @@ describe("closure round sequences", () => {
     expect(result.current.cancelPending).toBe(true);
   });
 
-  it("suppresses recovery from a superseded refresh rejection", async () => {
+  it("useCatalogSession_SupersededRefreshRejection_SuppressesRecovery", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -2501,7 +2501,7 @@ describe("closure round sequences", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("prevents an older loadRoot from publishing after a switch claim", async () => {
+  it("useCatalogSession_AfterSwitchClaim_OlderLoadRootCannotPublish", async () => {
     let releaseOld!: () => void;
     let releaseSwitch!: () => void;
     const oldGate = new Promise<void>((resolve) => {
@@ -2543,7 +2543,7 @@ describe("closure round sequences", () => {
     expect(localStorage.getItem(LAST_LIBRARY_KEY)).toBe("source-b");
   });
 
-  it("retries the exact failed Load more page with its cursor", async () => {
+  it("useCatalogSession_FailedLoadMore_RetriesExactPageWithCursor", async () => {
     const BRANCH = "folder-branch";
     const FIRST = "folder-first";
     const SECOND = "folder-second";
@@ -2630,7 +2630,7 @@ describe("closure round sequences", () => {
 });
 
 describe("unfinalised flag lifetime", () => {
-  it("resets on a new job before a normally finalised failure", async () => {
+  it("useCatalogSession_NewJobBeforeFinalizedFailure_Resets", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -2722,7 +2722,7 @@ describe("unfinalised flag lifetime", () => {
       "job-1",
     );
 
-  it("clears a pending cancel when its terminal arrives after the handler returns", async () => {
+  it("useCatalogSession_LateTerminalAfterHandler_ClearsPendingCancel", async () => {
     const host = harness({
       status: baseStatus(
         { id: "run-other", state: "completed", finishedAt: null },
@@ -2743,7 +2743,7 @@ describe("unfinalised flag lifetime", () => {
     expect(result.current.cancelPending).toBe(false);
   });
 
-  it("keeps a pending cancel scoped to its own job and root", async () => {
+  it("useCatalogSession_PendingCancel_ScopedToJobAndRoot", async () => {
     const host = harness({
       status: {
         status: "ok",
@@ -2774,7 +2774,7 @@ describe("unfinalised flag lifetime", () => {
     expect(result.current.cancelPending).toBe(false);
   });
 
-  it("an in-flight older load cannot publish while the switch is still gated", async () => {
+  it("useCatalogSession_GatedSwitch_InFlightOlderLoadCannotPublish", async () => {
     let releaseOld!: () => void;
     let releaseSwitch!: () => void;
     const oldGate = new Promise<void>((resolve) => {
@@ -2867,7 +2867,7 @@ describe("unfinalised flag lifetime", () => {
     expect(localStorage.getItem(LAST_LIBRARY_KEY)).toBe("source-c");
   });
 
-  it("an in-flight older rejection cannot publish after a switch owns navigation", async () => {
+  it("useCatalogSession_AfterSwitchOwnsNavigation_OlderRejectionCannotPublish", async () => {
     let releaseOld!: () => void;
     let releaseSwitch!: () => void;
     const oldGate = new Promise<void>((resolve) => {
@@ -3000,7 +3000,7 @@ describe("selection owning the grid before a terminal refresh", () => {
     roots: [root("a")],
   });
 
-  it("keeps the refresh pending and reads the folder that settles", async () => {
+  it("useCatalogSession_PendingRefresh_ReadsSettledFolder", async () => {
     let releaseSelection!: () => void;
     const selectionGate = new Promise<void>((resolve) => {
       releaseSelection = resolve;
@@ -3080,7 +3080,7 @@ describe("selection owning the grid before a terminal refresh", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("keeps the failed folder's Retry when the queued refresh rejects", async () => {
+  it("useCatalogSession_QueuedRefreshRejection_KeepsFailedFolderRetry", async () => {
     let releaseSelection!: () => void;
     const selectionGate = new Promise<void>((resolve) => {
       releaseSelection = resolve;
@@ -3176,7 +3176,7 @@ describe("selection owning the grid before a terminal refresh", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("refreshes only the folder the last rapid selection settles on", async () => {
+  it("useCatalogSession_RapidSelection_RefreshesOnlySettledFolder", async () => {
     let releaseSelection!: () => void;
     const selectionGate = new Promise<void>((resolve) => {
       releaseSelection = resolve;
@@ -3233,7 +3233,7 @@ describe("selection owning the grid before a terminal refresh", () => {
     expect(statusCalls()).toBe(2);
   });
 
-  it("runs one refresh for repeated terminal events behind one selection", async () => {
+  it("useCatalogSession_RepeatedTerminalEvents_RunsOneRefreshPerSelection", async () => {
     let releaseSelection!: () => void;
     const selectionGate = new Promise<void>((resolve) => {
       releaseSelection = resolve;
@@ -3279,7 +3279,7 @@ describe("selection owning the grid before a terminal refresh", () => {
     ]);
   });
 
-  it("reads the folder on screen when the superseding selection fails", async () => {
+  it("useCatalogSession_SupersedingSelectionFails_ReadsVisibleFolder", async () => {
     let releaseSelection!: () => void;
     const selectionGate = new Promise<void>((resolve) => {
       releaseSelection = resolve;
@@ -3354,7 +3354,7 @@ describe("selection owning the grid before a terminal refresh", () => {
     });
   });
 
-  it("keeps the newest folder remembered when an older child page answers last", async () => {
+  it("useCatalogSession_OlderChildPageAnswersLast_KeepsNewestFolderRemembered", async () => {
     // Preferences are validated as catalog ids, so this case needs real ones.
     const SOURCE = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e81";
     const ROOT = "0193b1a0-7c2e-7a11-9d3f-6a1c2b4d5e84";
@@ -3449,7 +3449,7 @@ describe("completion retained across a same-source handoff", () => {
     retryable: true,
   });
 
-  it("refreshes the folder on screen when the parked refresh loses to a failed selection", async () => {
+  it("useCatalogSession_ParkedRefreshLosesToFailedSelection_RefreshesVisibleFolder", async () => {
     let releaseStatus!: () => void;
     const statusGate = new Promise<void>((resolve) => {
       releaseStatus = resolve;
@@ -3534,7 +3534,7 @@ describe("completion retained across a same-source handoff", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("re-reads the settled folder when the parked refresh loses to a successful selection", async () => {
+  it("useCatalogSession_ParkedRefreshLosesToSuccessfulSelection_RereadsSettledFolder", async () => {
     let releaseItems!: () => void;
     const rootGate = new Promise<void>((resolve) => {
       releaseItems = resolve;
@@ -3587,7 +3587,7 @@ describe("completion retained across a same-source handoff", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("retains a rejected refresh across a successful selection instead of losing it", async () => {
+  it("useCatalogSession_RejectedRefresh_RetainedAcrossSuccessfulSelection", async () => {
     let releaseItems!: () => void;
     const rootGate = new Promise<void>((resolve) => {
       releaseItems = resolve;
@@ -3638,7 +3638,7 @@ describe("completion retained across a same-source handoff", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("keeps a folder Retry that failed before the terminal arrived", async () => {
+  it("useCatalogSession_FolderRetryFailedBeforeTerminal_Kept", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("folder-x", "root-a")],
@@ -3694,7 +3694,7 @@ describe("completion retained across a same-source handoff", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("does not replace a folder Retry with a library refresh Retry", async () => {
+  it("useCatalogSession_FolderRetry_NotReplacedByLibraryRefreshRetry", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("folder-x", "root-a")],
@@ -3743,7 +3743,7 @@ describe("completion retained across a same-source handoff", () => {
     expect(result.current.recovery).toBeNull();
   });
 
-  it("publishes one library Retry for a genuine refresh failure and does not spin", async () => {
+  it("useCatalogSession_GenuineRefreshFailure_PublishesOneLibraryRetryWithoutSpinning", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -3819,7 +3819,7 @@ describe("search session", () => {
     revision: 1,
   });
 
-  it("issues first-page search with parsed query and folder scope", async () => {
+  it("useCatalogSession_FirstPageSearch_IssuesParsedQueryAndFolderScope", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("folder-x", "root-a")],
@@ -3870,7 +3870,7 @@ describe("search session", () => {
     expect(result.current.searchBusy).toBe(false);
   });
 
-  it("debounces rapid input changes and issues one search for the final value", async () => {
+  it("useCatalogSession_RapidInput_DebouncesAndSearchesFinalValueOnce", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -3898,7 +3898,7 @@ describe("search session", () => {
     ]);
   });
 
-  it("drops a late reply when a newer query supersedes the first", async () => {
+  it("useCatalogSession_NewerQuerySupersedes_DropsLateReply", async () => {
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => {
       releaseFirst = resolve;
@@ -3955,7 +3955,7 @@ describe("search session", () => {
     expect(result.current.appliedSearch).toBe("second query");
   });
 
-  it("clears search immediately and ignores late replies after clearing", async () => {
+  it("useCatalogSession_ClearSearch_ClearsImmediatelyIgnoresLateReplies", async () => {
     let releaseLate!: () => void;
     const lateGate = new Promise<void>((resolve) => {
       releaseLate = resolve;
@@ -3997,7 +3997,7 @@ describe("search session", () => {
     expect(result.current.searchStatus).toBe("idle");
   });
 
-  it("handles non-INVALID errors and retrySearch recovers", async () => {
+  it("useCatalogSession_NonInvalidError_HandlesAndRetrySearchRecovers", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4033,7 +4033,7 @@ describe("search session", () => {
     expect(result.current.searchError).toBe("");
   });
 
-  it("rolls back to previous snapshot on INVALID_REQUEST after ready result", async () => {
+  it("useCatalogSession_InvalidRequestAfterResult_RollsBackSnapshot", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4078,7 +4078,7 @@ describe("search session", () => {
     expect(result.current.searchFeedback).toBe("");
   });
 
-  it("loads next search page with dedupe and cursor update", async () => {
+  it("useCatalogSession_NextSearchPage_LoadsDedupedWithUpdatedCursor", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4121,7 +4121,7 @@ describe("search session", () => {
     });
   });
 
-  it("loads previous search page with locate cursorKind", async () => {
+  it("useCatalogSession_PreviousSearchPage_LoadsWithLocateCursorKind", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("target", "root-a")],
@@ -4205,7 +4205,7 @@ describe("search session", () => {
     expect(result.current.searchPageDirection).toBe("previous");
   });
 
-  it("handles page load error and retries failed direction", async () => {
+  it("useCatalogSession_PageLoadError_RetriesFailedDirection", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4271,7 +4271,7 @@ describe("search session", () => {
     revision,
   });
 
-  it("reloads page one with refreshed feedback when a page revision mismatches", async () => {
+  it("useCatalogSession_PageRevisionMismatch_ReloadsPageOneWithRefreshedFeedback", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4310,7 +4310,7 @@ describe("search session", () => {
     );
   });
 
-  it("retrySearch clears stalePaused and reloads", async () => {
+  it("useCatalogSession_RetrySearch_ClearsStalePausedAndReloads", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4343,7 +4343,7 @@ describe("search session", () => {
     });
   });
 
-  it("refreshes results when a page hits a STALE_CURSOR error", async () => {
+  it("useCatalogSession_StaleCursorError_RefreshesResults", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4380,7 +4380,7 @@ describe("search session", () => {
     expect(result.current.searchStalePaused).toBe(true);
   });
 
-  it("falls back to page one with missing feedback when a restore item is gone", async () => {
+  it("useCatalogSession_MissingRestoreItem_FallsBackToPageOneWithMissingFeedback", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("target", "root-a")],
@@ -4446,7 +4446,7 @@ describe("search session", () => {
     );
   });
 
-  it("drops a late restore reply when the query is cleared mid-restore", async () => {
+  it("useCatalogSession_QueryClearedMidRestore_DropsLateRestoreReply", async () => {
     let releaseLocate!: () => void;
     const gate = new Promise<void>((resolve) => {
       releaseLocate = resolve;
@@ -4527,7 +4527,7 @@ describe("search session", () => {
     expect(result.current.searchStatus).toBe("idle");
   });
 
-  it("clears feedback when the input is edited", async () => {
+  it("useCatalogSession_InputEdited_ClearsFeedback", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4563,7 +4563,7 @@ describe("search session", () => {
     expect(result.current.searchFeedback).toBe("");
   });
 
-  it("refreshes results when a locate page reports a newer revision", async () => {
+  it("useCatalogSession_LocatePageNewerRevision_RefreshesResults", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("target", "root-a")],
@@ -4661,7 +4661,7 @@ describe("bootstrap status and error paths", () => {
     roots: [root("a")],
   });
 
-  it("enters recoveryRequired when the store is corrupt", async () => {
+  it("useCatalogSession_CorruptStore_EntersRecoveryRequired", async () => {
     const host = harness({
       status: {
         status: "recoveryRequired",
@@ -4677,7 +4677,7 @@ describe("bootstrap status and error paths", () => {
     expect(result.current.error).toBe("Store damaged");
   });
 
-  it("falls back to the default corrupt message without a detail", async () => {
+  it("useCatalogSession_CorruptStoreWithoutDetail_UsesDefaultMessage", async () => {
     const host = harness({
       status: {
         status: "recoveryRequired",
@@ -4695,7 +4695,7 @@ describe("bootstrap status and error paths", () => {
     );
   });
 
-  it("enters unavailable when the store cannot be opened", async () => {
+  it("useCatalogSession_UnopenableStore_EntersUnavailable", async () => {
     const host = harness({
       status: {
         status: "unavailable",
@@ -4715,7 +4715,7 @@ describe("bootstrap status and error paths", () => {
     expect(result.current.error).toBe("Open failed");
   });
 
-  it("falls back to the default unavailable message without a detail", async () => {
+  it("useCatalogSession_UnavailableStoreWithoutDetail_UsesDefaultMessage", async () => {
     const host = harness({
       status: {
         status: "unavailable",
@@ -4733,7 +4733,7 @@ describe("bootstrap status and error paths", () => {
     );
   });
 
-  it("enters error when the status read rejects during bootstrap", async () => {
+  it("useCatalogSession_StatusReadRejectsDuringBootstrap_EntersError", async () => {
     const host = harness({
       status: okStatus(),
       statusErrorQueue: [
@@ -4751,7 +4751,7 @@ describe("bootstrap status and error paths", () => {
     expect(result.current.error).toBe("Status read failed");
   });
 
-  it("enters error when the root folder page rejects during loadRoot", async () => {
+  it("useCatalogSession_RootFolderPageRejectsDuringLoadRoot_EntersError", async () => {
     const host = harness({
       status: okStatus(),
       rootFoldersError: {
@@ -4778,7 +4778,7 @@ describe("navigation and recovery actions", () => {
     roots: [root("a"), root("b")],
   });
 
-  it("switchRoot clears the navigation owner when status rejects", async () => {
+  it("useCatalogSession_SwitchRootStatusRejects_ClearsNavigationOwner", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("sub-b", "root-b")],
@@ -4814,7 +4814,7 @@ describe("navigation and recovery actions", () => {
     await waitFor(() => expect(result.current.root?.sourceId).toBe("source-b"));
   });
 
-  it("switchRoot sets an error when the source is missing from roots", async () => {
+  it("useCatalogSession_SwitchRootMissingSource_SetsError", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4836,7 +4836,7 @@ describe("navigation and recovery actions", () => {
     expect(result.current.error).toBe("This library entry no longer exists.");
   });
 
-  it("openOverlap switches to the conflicting root and clears the overlap", async () => {
+  it("useCatalogSession_OpenOverlap_SwitchesConflictingRootAndClearsOverlap", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("sub-b", "root-b")],
@@ -4863,7 +4863,7 @@ describe("navigation and recovery actions", () => {
     expect(result.current.root?.sourceId).toBe("source-b");
   });
 
-  it("rebuild success calls rebuildCatalog and re-bootstraps, resetting busy", async () => {
+  it("useCatalogSession_RebuildSuccess_CallsRebuildCatalogAndRebootstrapsResettingBusy", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4881,7 +4881,7 @@ describe("navigation and recovery actions", () => {
     );
   });
 
-  it("rebuild rejection sets the error and resets busy", async () => {
+  it("useCatalogSession_RebuildRejection_SetsErrorAndResetsBusy", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4900,7 +4900,7 @@ describe("navigation and recovery actions", () => {
     expect(result.current.error).toBe("Rebuild failed");
   });
 
-  it("retryRecovery without a banner is a no-op", async () => {
+  it("useCatalogSession_RetryRecoveryWithoutBanner_IsNoOp", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -4920,7 +4920,7 @@ describe("navigation and recovery actions", () => {
     ).toBe(statusCallsBefore);
   });
 
-  it("retryRecovery with a folder more recovery loads more children", async () => {
+  it("useCatalogSession_FolderMoreRecovery_RetryLoadsMoreChildren", async () => {
     const host = harness({
       status: okStatus(),
       folders: [folder("folder-x", "root-a")],
@@ -4983,7 +4983,7 @@ describe("import registration error branches", () => {
     roots: [root("a")],
   });
 
-  it("notifies when the picker is busy during addFolder", async () => {
+  it("useCatalogSession_AddFolderWhilePickerBusy_Notifies", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -5005,7 +5005,7 @@ describe("import registration error branches", () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it("errors when the registered library is missing from the fresh roots", async () => {
+  it("useCatalogSession_RegisteredLibraryMissingFromFreshRoots_Errors", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -5036,7 +5036,7 @@ describe("import registration error branches", () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it("re-prompts replacement when confirmReplacement needs confirmation again", async () => {
+  it("useCatalogSession_ConfirmReplacementNeedsConfirmationAgain_RepromptsReplacement", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -5069,7 +5069,7 @@ describe("import registration error branches", () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it("sets an error when confirmReplacement fails generically", async () => {
+  it("useCatalogSession_GenericConfirmReplacementFailure_SetsError", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -5100,7 +5100,7 @@ describe("import registration error branches", () => {
     expect(result.current.busy).toBe(false);
   });
 
-  it("dismisses a cached replacement without calling the bridge", async () => {
+  it("useCatalogSession_CachedReplacement_DismissesWithoutCallingBridge", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -5124,7 +5124,7 @@ describe("import registration error branches", () => {
     expect(result.current.replacement).toBeNull();
   });
 
-  it("publishes a startup recovery when startScan rejects", async () => {
+  it("useCatalogSession_StartScanRejects_PublishesStartupRecovery", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
@@ -5146,7 +5146,7 @@ describe("import registration error branches", () => {
     });
   });
 
-  it("retryRecovery on a startup recovery re-runs bootstrap", async () => {
+  it("useCatalogSession_StartupRecoveryRetry_RerunsBootstrap", async () => {
     const host = harness({
       status: okStatus(),
       folders: [],
