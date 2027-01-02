@@ -30,7 +30,7 @@ use rusqlite::{params, Connection};
 use super::fold;
 use super::{new_id, repo, store::CatalogStore};
 
-const FIRST_PAGE_BUDGET_MS: f64 = 200.0;
+const FIRST_PAGE_BUDGET_MS: f64 = 1.0;
 const NEXT_PAGE_BUDGET_MS: f64 = 100.0;
 const DEPTH: i64 = 8;
 const FANOUT: i64 = 2;
