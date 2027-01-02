@@ -851,7 +851,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classification_is_the_lowercased_final_extension() {
+    fn scan_classify_mixed_case_and_edge_case_names_return_the_lowercased_final_extension() {
         for name in [
             "one.jpg",
             "PHOTO.JPG",
@@ -889,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn the_extension_list_is_the_approved_twenty_two() {
+    fn scan_classify_extension_list_is_the_approved_twenty_two() {
         assert_eq!(INDEXED_EXTENSIONS.len(), 22);
         for extension in INDEXED_EXTENSIONS {
             assert!(is_indexed_extension(extension));
@@ -900,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_directory_identity_is_skipped_and_makes_the_run_partial() {
+    fn scan_walk_repeated_directory_identity_is_skipped_and_makes_the_run_partial() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -957,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn buffered_entries_are_not_consumed_after_the_directory_moves() {
+    fn scan_walk_buffered_entries_are_not_consumed_after_the_directory_moves() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -1017,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mixed_tail_is_counted_after_the_last_full_batch() {
+    fn scan_walk_mixed_tail_is_counted_after_the_last_full_batch() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -1076,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unstable_entry_is_reported_and_does_not_stop_the_walk() {
+    fn scan_walk_unstable_entry_is_reported_and_does_not_stop_the_walk() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -1130,7 +1130,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_and_supersede_are_distinct_and_sticky() {
+    fn scan_control_cancel_and_supersede_are_distinct_and_sticky() {
         let control = ScanControl::new();
         assert_eq!(control.reason(), None);
         assert!(control.request_cancel());

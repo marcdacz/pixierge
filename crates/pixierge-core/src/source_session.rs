@@ -217,7 +217,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn delayed_cancel_cannot_target_a_reused_request_id() {
+    fn source_session_cancel_reused_request_id_is_not_matched() {
         let mut session = SourceSession::new();
         let first = session.begin("first").unwrap();
         session.panel_closed();
@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn panel_remains_busy_after_logical_cancellation() {
+    fn source_session_cancel_while_panel_open_keeps_panel_busy() {
         let mut session = SourceSession::new();
         let first = session.begin("first").unwrap();
         assert_eq!(session.cancel("first"), Ok(true));
@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn superseded_candidate_cannot_replace_active_source() {
+    fn source_session_activate_superseded_candidate_cannot_replace_active_source() {
         use std::fs;
         let root = std::env::temp_dir()
             .canonicalize()
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_result_stays_cancelled_after_new_request() {
+    fn source_session_selected_after_new_request_stays_cancelled() {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn invalidation_prevents_reuse_and_keeps_panel_occupied() {
+    fn source_session_invalidate_prevents_reuse_and_keeps_panel_occupied() {
         let mut session = SourceSession::new();
         session.begin("first").unwrap();
         session.invalidate();
