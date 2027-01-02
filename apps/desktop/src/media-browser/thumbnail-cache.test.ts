@@ -10,7 +10,7 @@ function deferred<T>() {
 }
 
 describe("ThumbnailCache", () => {
-  it("rejects when createImageBitmap fails in default renderThumbnail", async () => {
+  it("ThumbnailCache_CreateImageBitmapFails_RejectsWithDecodeError", async () => {
     vi.stubGlobal(
       "createImageBitmap",
       vi.fn(() => Promise.reject(new Error("Decode failed"))),
@@ -22,7 +22,7 @@ describe("ThumbnailCache", () => {
     vi.unstubAllGlobals();
   });
 
-  it("rejects when canvas context is null", async () => {
+  it("ThumbnailCache_NullCanvasContext_Rejects", async () => {
     const bitmapClose = vi.fn();
     vi.stubGlobal(
       "createImageBitmap",
@@ -42,7 +42,7 @@ describe("ThumbnailCache", () => {
     vi.restoreAllMocks();
   });
 
-  it("rejects when toBlob callback receives null", async () => {
+  it("ThumbnailCache_NullToBlobCallback_Rejects", async () => {
     const bitmapClose = vi.fn();
     vi.stubGlobal(
       "createImageBitmap",
@@ -66,7 +66,7 @@ describe("ThumbnailCache", () => {
     vi.restoreAllMocks();
   });
 
-  it("resolves and calls bitmap.close on success", async () => {
+  it("ThumbnailCache_RenderSuccess_ResolvesAndClosesBitmap", async () => {
     const bitmapClose = vi.fn();
     const encodedBlob = new Blob(["thumb"], { type: "image/webp" });
     vi.stubGlobal("URL", {
@@ -96,7 +96,7 @@ describe("ThumbnailCache", () => {
     vi.restoreAllMocks();
   });
 
-  it("coalesces two acquires of the same file", async () => {
+  it("ThumbnailCache_DuplicateAcquire_CoalescesIntoOneRender", async () => {
     const render = vi.fn(async () => "blob:coalesced");
     const cache = new ThumbnailCache(render);
     const file = new File(["x"], "e.jpg", { type: "image/jpeg" });
@@ -109,7 +109,7 @@ describe("ThumbnailCache", () => {
     second.release();
   });
 
-  it("cancels a queued entry when release before render starts", async () => {
+  it("ThumbnailCache_ReleaseQueuedBeforeRenderStarts_RejectsWithAbortError", async () => {
     const render = vi.fn(() => new Promise<string>(() => {}));
     const cache = new ThumbnailCache(render, undefined, 96, 1);
     const fileA = new File(["a"], "f.jpg", { type: "image/jpeg" });
@@ -125,7 +125,7 @@ describe("ThumbnailCache", () => {
     leaseA.release();
   });
 
-  it("evicts least recently used when exceeding capacity", async () => {
+  it("ThumbnailCache_OverCapacityAcquire_EvictsLeastRecentlyUsed", async () => {
     let counter = 0;
     const revoke = vi.fn();
     const render = vi.fn(async () => `blob:${++counter}`);
@@ -149,7 +149,7 @@ describe("ThumbnailCache", () => {
     leaseC.release();
   });
 
-  it("revokes URLs and rejects queued entries on dispose", async () => {
+  it("ThumbnailCache_Dispose_RevokesUrlsAndRejectsQueuedEntries", async () => {
     const revoke = vi.fn();
     const render = vi.fn(() => new Promise<string>(() => {}));
     const cache = new ThumbnailCache(render, revoke, 96, 1);
