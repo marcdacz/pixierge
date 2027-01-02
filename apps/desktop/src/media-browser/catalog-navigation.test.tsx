@@ -265,7 +265,7 @@ async function openRootTree() {
 }
 
 describe("real catalog folder navigation", () => {
-  it("names the root by its catalog id and shows the catalog's own counts", async () => {
+  it("MediaBrowserSession_RootTreeOpened_NamesRootByCatalogIdAndShowsCatalogCounts", async () => {
     renderCatalog();
     await openRootTree();
     const root = within(sidebar()).getByRole("button", {
@@ -289,7 +289,7 @@ describe("real catalog folder navigation", () => {
     expect(screen.getAllByText("1 image").length).toBeGreaterThan(0);
   });
 
-  it("switches scope, title, counts and grid by catalog id", async () => {
+  it("MediaBrowserSession_SelectingFolderByCatalogId_SwitchesScopeTitleCountsAndGrid", async () => {
     renderCatalog();
     await openRootTree();
     fireEvent.click(
@@ -338,7 +338,7 @@ describe("real catalog folder navigation", () => {
     ).toBe(ROOT);
   });
 
-  it("resolves repeated folder names by id across branches", async () => {
+  it("MediaBrowserSession_SelectingRepeatedFolderNameById_ResolvesToDistinctBranchRecord", async () => {
     renderCatalog();
     await openRootTree();
     // Reach the second page of the root level, then expand into the branch
@@ -403,7 +403,7 @@ describe("real catalog folder navigation", () => {
     ).toBe(false);
   });
 
-  it("keeps one expansion set for the sidebar and the switcher popup", async () => {
+  it("MediaBrowserSession_SharingExpansionBetweenSidebarAndPopup_KeepsSingleExpansionSet", async () => {
     renderCatalog();
     await openRootTree();
     fireEvent.click(
@@ -461,7 +461,7 @@ describe("real catalog folder navigation", () => {
     ).toBeNull();
   });
 
-  it("keeps a deliberate collapse across a popup remount and a page arrival", async () => {
+  it("MediaBrowserSession_CollapsingBranchesAcrossPopupRemountAndPageArrival_KeepsCollapseDeliberate", async () => {
     renderCatalog();
     await openRootTree();
     // A branch the user closed by hand while the root is selected.
@@ -527,7 +527,7 @@ describe("real catalog folder navigation", () => {
     ).toBeNull();
   });
 
-  it("returns to the catalog root from the compact Media action", async () => {
+  it("MediaBrowserSession_UsingCompactMediaAction_ReturnsToCatalogRoot", async () => {
     renderCatalog();
     await openRootTree();
     fireEvent.click(
@@ -568,7 +568,7 @@ describe("real catalog folder navigation", () => {
     );
   });
 
-  it("shows the selected folder's branch in the tree after a strip jump", async () => {
+  it("MediaBrowserSession_JumpingViaSubfolderStrip_ShowsSelectedBranchInTree", async () => {
     renderCatalog();
     await openRootTree();
     fireEvent.click(
@@ -614,7 +614,7 @@ describe("real catalog folder navigation", () => {
     ).toBeTruthy();
   });
 
-  it("protects the scope while selecting and keeps the tree reachable", async () => {
+  it("MediaBrowserSession_ActiveSelectionMode_ProtectsScopeAndKeepsTreeReachable", async () => {
     renderCatalog();
     await openRootTree();
     fireEvent.click(screen.getByRole("button", { name: "Select images" }));
@@ -657,7 +657,7 @@ describe("real catalog folder navigation", () => {
     ).toBe(false);
   });
 
-  it("brings the newly selected deep row into view", async () => {
+  it("MediaBrowserSession_SelectingDeepFolderRow_BringsRowIntoView", async () => {
     const scrolled: string[] = [];
     Element.prototype.scrollIntoView = function scrollIntoView() {
       scrolled.push((this as HTMLElement).className);
