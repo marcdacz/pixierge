@@ -9,7 +9,7 @@ import {
 import { MediaBrowser } from "./browser-preview";
 import { gridWindow } from "./model";
 
-it("collapses and restores folders without losing the current folder", () => {
+it("MediaBrowser_CollapseFolders_RestoresCurrentFolder", () => {
   const { container } = render(<MediaBrowser />);
   const sidebar = container.querySelector(".sidebar") as HTMLElement;
   fireEvent.click(within(sidebar).getByRole("button", { name: /Alpine\s*24/ }));
@@ -28,7 +28,7 @@ it("collapses and restores folders without losing the current folder", () => {
       .getAttribute("aria-current"),
   ).toBe("page");
 });
-it("hides only visible captions while preserving accessible filenames and selection", () => {
+it("MediaBrowser_HideFilenames_PreservesAccessibleNamesAndSelection", () => {
   const { container } = render(<MediaBrowser selectionPreview />);
   fireEvent.click(screen.getByRole("button", { name: "Hide filenames" }));
   expect(container.querySelectorAll(".image-name").length).toBe(0);
@@ -40,7 +40,7 @@ it("hides only visible captions while preserving accessible filenames and select
   expect(container.querySelectorAll(".image-name").length).toBeGreaterThan(0);
   expect(screen.getByRole("heading", { name: "3 selected" })).toBeTruthy();
 });
-it("opens and navigates images without captions", async () => {
+it("MediaBrowser_OpenImage_KeysNavigateWithoutCaptions", async () => {
   render(<MediaBrowser initialPhotosOnly />);
   fireEvent.click(
     screen.getByRole("button", { name: "Open Alpine morning 01.jpg" }),
@@ -59,7 +59,7 @@ it("opens and navigates images without captions", async () => {
     ),
   );
 });
-it("keeps photo-only geometry square, caption-free and windowed", () => {
+it("MediaBrowser_PhotoOnlyGeometry_RemainsSquareCaptionFreeAndWindowed", () => {
   const full = gridWindow(10000, 1000, 700, 0, 192, false, true);
   expect(full.rowHeight).toBe(Math.round(full.tileWidth) + 4);
   expect(full.end - full.start).toBeLessThan(60);
