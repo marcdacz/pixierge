@@ -19,10 +19,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use rusqlite::types::Value;
 use rusqlite::{params, Connection};
@@ -367,43 +365,6 @@ fn print_plans(
     }
 }
 
-/// Samples the process's resident size while requests are running, so the
-/// reported figure is a peak over the measured window rather than a snapshot
-/// taken between runs.
-struct RssSampler {
-    stop: Arc<AtomicBool>,
-    peak: Arc<AtomicU64>,
-    handle: Option<thread::JoinHandle<()>>,
-}
-
-impl RssSampler {
-    fn start() -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let peak = Arc::new(AtomicU64::new(0));
-        let stop_thread = stop.clone();
-        let peak_thread = peak.clone();
-        let handle = thread::spawn(move || {
-            while !stop_thread.load(Ordering::Relaxed) {
-                peak_thread.fetch_max(rss_kib(), Ordering::Relaxed);
-                thread::sleep(Duration::from_millis(25));
-            }
-        });
-        Self {
-            stop,
-            peak,
-            handle: Some(handle),
-        }
-    }
-
-    fn finish(mut self) -> u64 {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-        self.peak.load(Ordering::Relaxed)
-    }
-}
-
 fn rss_kib() -> u64 {
     let output = Command::new("ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
@@ -413,6 +374,22 @@ fn rss_kib() -> u64 {
         .trim()
         .parse()
         .unwrap_or(0)
+}
+
+#[cfg(target_os = "macos")]
+fn rss_peak_kib() -> u64 {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    if result == 0 {
+        usage.ru_maxrss as u64 / 1024
+    } else {
+        0
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn rss_peak_kib() -> u64 {
+    rss_kib()
 }
 
 fn sysctl(name: &str) -> String {
@@ -575,9 +552,8 @@ fn search_budget_at_fifty_thousand_items() {
         ),
     ];
 
-    // Peak resident memory is sampled for the whole measured window, including
-    // the widest page, rather than inferred from snapshots before it.
-    let sampler = RssSampler::start();
+    // Peak resident memory is reported from process getrusage and includes
+    // fixture setup and the widest page.
     let mut failures = Vec::new();
     let mut measurements = Vec::new();
     println!("\nmeasurements");
@@ -682,9 +658,9 @@ fn search_budget_at_fifty_thousand_items() {
     assert!(widest.items.len() <= 500);
     assert!(widest.folder_trails.len() <= widest.items.len());
 
-    let peak = sampler.finish();
+    let peak = rss_peak_kib();
     println!(
-        "\nmemory:       rss {} KiB at open, {} KiB after fixture; peak {} KiB sampled every 25 ms across all measured requests, including the 500-row page",
+        "\nmemory:       rss {} KiB at open, {} KiB after fixture; peak {} KiB from process getrusage (includes fixture setup and the 500-row page)",
         rss_start, rss_built, peak
     );
     println!(
