@@ -20,7 +20,7 @@ const album2: MediaFolder = {
 
 const folders: MediaFolder[] = [album1, album2];
 
-it("renders trigger button with folder name and count", () => {
+it("FolderSwitcher_TriggerButtonShown_FolderNameAndCountVisible", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -43,7 +43,7 @@ it("renders trigger button with folder name and count", () => {
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("opens and closes with trigger click", () => {
+it("FolderSwitcher_TriggerClicked_TogglesExpandedState", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -77,7 +77,7 @@ it("opens and closes with trigger click", () => {
   expect(screen.queryByRole("button", { name: /Media/ })).toBeNull();
 });
 
-it("calls onSelect when Media button is clicked with homeId", () => {
+it("FolderSwitcher_MediaButtonClicked_OnSelectCalledWithHomeId", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -107,7 +107,7 @@ it("calls onSelect when Media button is clicked with homeId", () => {
   expect(onSelect).toHaveBeenCalledWith("root");
 });
 
-it("disables Media button when homeId is undefined", () => {
+it("FolderSwitcher_HomeIdUndefined_MediaButtonDisabled", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -136,7 +136,7 @@ it("disables Media button when homeId is undefined", () => {
   expect(onSelect).not.toHaveBeenCalled();
 });
 
-it("calls onAdd when Add folder button is clicked", () => {
+it("FolderSwitcher_AddFolderClicked_OnAddCalledOnce", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -167,7 +167,7 @@ it("calls onAdd when Add folder button is clicked", () => {
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("calls onSelect when folder is selected from tree", () => {
+it("FolderSwitcher_FolderSelectedFromTree_OnSelectCalledWithFolderId", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -199,7 +199,7 @@ it("calls onSelect when folder is selected from tree", () => {
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("closes with Escape key and focuses trigger", () => {
+it("FolderSwitcher_EscapePressed_ClosesAndFocusesTrigger", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -230,7 +230,7 @@ it("closes with Escape key and focuses trigger", () => {
   expect(document.activeElement).toBe(trigger);
 });
 
-it("closes when clicking outside root", () => {
+it("FolderSwitcher_ClickOutsideRoot_ClosesDropdown", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
@@ -259,7 +259,7 @@ it("closes when clicking outside root", () => {
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("disables trigger and tree buttons when busy", () => {
+it("FolderSwitcher_BusyTrue_TriggerAndTreeButtonsDisabled", () => {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
 
