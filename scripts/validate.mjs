@@ -39,7 +39,7 @@ export const checks = {
       "--release",
       "--locked",
       "--lib",
-      "catalog::search_perf::search_budget_at_fifty_thousand_items",
+      "catalog::search_perf::benchmark_search_50k_item_catalog_warm_paged_queries",
       "--",
       "--ignored",
       "--exact",
