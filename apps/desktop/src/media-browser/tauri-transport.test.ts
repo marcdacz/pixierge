@@ -8,22 +8,22 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { hasCatalogHost } from "./tauri-transport";
 
 describe("tauri-transport hasCatalogHost", () => {
-  it("returns true when document token is set", () => {
+  it("hasCatalogHost_DocumentTokenSet_ReturnsTrue", () => {
     (globalThis as any).__PIXIERGE_DOCUMENT_TOKEN__ = "tok";
     expect(hasCatalogHost()).toBe(true);
   });
 
-  it("returns false when document token is undefined", () => {
+  it("hasCatalogHost_DocumentTokenUndefined_ReturnsFalse", () => {
     (globalThis as any).__PIXIERGE_DOCUMENT_TOKEN__ = undefined;
     expect(hasCatalogHost()).toBe(false);
   });
 
-  it("returns false when document token is empty string", () => {
+  it("hasCatalogHost_DocumentTokenEmptyString_ReturnsFalse", () => {
     (globalThis as any).__PIXIERGE_DOCUMENT_TOKEN__ = "";
     expect(hasCatalogHost()).toBe(false);
   });
 
-  it("returns false when document token is not a string", () => {
+  it("hasCatalogHost_DocumentTokenNotString_ReturnsFalse", () => {
     (globalThis as any).__PIXIERGE_DOCUMENT_TOKEN__ = 42;
     expect(hasCatalogHost()).toBe(false);
   });
