@@ -8,7 +8,7 @@ import {
 import type { MediaFolder } from "../model";
 
 describe("SelectionHeader", () => {
-  it("renders count, name, and total", () => {
+  it("SelectionHeader_RendersCountNameTotal_ShowsSelectedTextAndTotalItems", () => {
     render(
       <SelectionHeader
         count={5}
@@ -23,7 +23,7 @@ describe("SelectionHeader", () => {
     expect(screen.getByText("My Album · 100 items")).toBeTruthy();
   });
 
-  it("calls onCancel and onSelectAll callbacks", () => {
+  it("SelectionHeader_ClicksCancelAndSelectAll_CallsOnCancelAndOnSelectAllCallbacks", () => {
     const onCancel = vi.fn();
     const onSelectAll = vi.fn();
     render(
@@ -42,7 +42,7 @@ describe("SelectionHeader", () => {
     expect(onSelectAll).toHaveBeenCalledTimes(1);
   });
 
-  it("disables buttons when busy", () => {
+  it("SelectionHeader_BusyTrue_DisablesCancelAndSelectAllButtons", () => {
     render(
       <SelectionHeader
         count={5}
@@ -59,7 +59,7 @@ describe("SelectionHeader", () => {
     expect((selectAllBtn as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("disables select all when count equals total", () => {
+  it("SelectionHeader_CountEqualsTotal_DisablesSelectAllButton", () => {
     render(
       <SelectionHeader
         count={100}
@@ -86,7 +86,7 @@ describe("SelectionActions", () => {
     mockOnClear.mockClear();
   });
 
-  it("renders move, copy, delete buttons and more menu", () => {
+  it("SelectionActions_RendersActionButtonsAndMoreMenu_ShowsMoveCopyDeleteAndMore", () => {
     render(
       <SelectionActions
         count={3}
@@ -102,7 +102,7 @@ describe("SelectionActions", () => {
     expect(screen.getByText("More")).toBeTruthy();
   });
 
-  it("calls onAction for move/copy/delete", () => {
+  it("SelectionActions_ClicksMoveCopyDeleteButtons_CallsOnActionWithMoveCopyDelete", () => {
     render(
       <SelectionActions
         count={3}
@@ -120,7 +120,7 @@ describe("SelectionActions", () => {
     expect(mockOnAction).toHaveBeenCalledWith("delete");
   });
 
-  it("opens more menu and calls onInvert/onClear", () => {
+  it("SelectionActions_OpensMoreMenuClicksInvertAndClear_CallsOnInvertAndOnClearOnce", () => {
     render(
       <SelectionActions
         count={3}
@@ -139,7 +139,7 @@ describe("SelectionActions", () => {
     expect(mockOnClear).toHaveBeenCalledTimes(1);
   });
 
-  it("closes more menu on Escape", () => {
+  it("SelectionActions_PressesEscapeInMoreMenu_ClosesDetails", () => {
     render(
       <SelectionActions
         count={3}
@@ -157,7 +157,7 @@ describe("SelectionActions", () => {
     expect(details.open).toBe(false);
   });
 
-  it("closes more menu on blur", () => {
+  it("SelectionActions_BlursMoreMenu_ClosesDetails", () => {
     render(
       <SelectionActions
         count={3}
@@ -175,7 +175,7 @@ describe("SelectionActions", () => {
     expect(details.open).toBe(false);
   });
 
-  it("disables buttons and shows title when disabled", () => {
+  it("SelectionActions_DisabledTrue_DisablesButtonsAndShowsNoteTitle", () => {
     const note = "Feature not available";
     render(
       <SelectionActions
@@ -195,7 +195,7 @@ describe("SelectionActions", () => {
     expect(moveBtn.title).toBe(note);
   });
 
-  it("renders note as status", () => {
+  it("SelectionActions_RendersWithNote_ShowsNoteInStatusRole", () => {
     const note = "Some note";
     render(
       <SelectionActions
@@ -232,7 +232,7 @@ describe("SessionActionDialog", () => {
     mockOnConfirm.mockClear();
   });
 
-  it("renders move dialog with heading and destination select", () => {
+  it("SessionActionDialog_RendersMoveAction_ShowsHeadingAndDestinationSelect", () => {
     render(
       <SessionActionDialog
         action="move"
@@ -251,7 +251,7 @@ describe("SessionActionDialog", () => {
     expect(screen.getByRole("button", { name: "Move here" })).toBeTruthy();
   });
 
-  it("renders copy dialog with correct confirm text", () => {
+  it("SessionActionDialog_RendersCopyAction_ShowsCopyConfirmText", () => {
     render(
       <SessionActionDialog
         action="copy"
@@ -269,7 +269,7 @@ describe("SessionActionDialog", () => {
     expect(screen.getByRole("button", { name: "Copy here" })).toBeTruthy();
   });
 
-  it("renders delete dialog without destination select", () => {
+  it("SessionActionDialog_RendersDeleteAction_HidesDestinationSelect", () => {
     render(
       <SessionActionDialog
         action="delete"
@@ -290,7 +290,7 @@ describe("SessionActionDialog", () => {
     ).toBeTruthy();
   });
 
-  it("defaults select to first non-field folder", () => {
+  it("SessionActionDialog_RendersMoveAction_DefaultsSelectToFirstNonFieldFolder", () => {
     render(
       <SessionActionDialog
         action="move"
@@ -308,7 +308,7 @@ describe("SessionActionDialog", () => {
     expect(select.value).toBe("folder-1");
   });
 
-  it("select change and confirm passes target", () => {
+  it("SessionActionDialog_ChangesFolderAndConfirms_PassesTargetFolderToOnConfirm", () => {
     render(
       <SessionActionDialog
         action="move"
@@ -326,7 +326,7 @@ describe("SessionActionDialog", () => {
     expect(mockOnConfirm).toHaveBeenCalledWith("folder-2");
   });
 
-  it("shows error alert and Try again button", () => {
+  it("SessionActionDialog_RendersWithError_ShowsErrorAlertAndTryAgainButton", () => {
     const error = "Move failed";
     render(
       <SessionActionDialog
@@ -343,7 +343,7 @@ describe("SessionActionDialog", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
-  it("prevents cancel when busy", () => {
+  it("SessionActionDialog_DispatchesCancelEventWhenBusy_PreventsDialogClose", () => {
     render(
       <SessionActionDialog
         action="move"
@@ -363,7 +363,7 @@ describe("SessionActionDialog", () => {
     expect(mockOnClose).not.toHaveBeenCalled();
   });
 
-  it("calls onClose when idle cancel clicked", () => {
+  it("SessionActionDialog_ClicksCancelWhenIdle_CallsOnCloseOnce", () => {
     render(
       <SessionActionDialog
         action="move"
@@ -379,7 +379,7 @@ describe("SessionActionDialog", () => {
     expect(mockOnClose).toHaveBeenCalledTimes(1);
   });
 
-  it("wraps Tab forward from last enabled control to first", () => {
+  it("SessionActionDialog_TabsForwardFromLastControl_WrapsFocusToFirstControl", () => {
     render(
       <SessionActionDialog
         action="move"
@@ -407,7 +407,7 @@ describe("SessionActionDialog", () => {
     expect(document.activeElement).toBe(firstControl);
   });
 
-  it("wraps Tab backward from first control to last", () => {
+  it("SessionActionDialog_ShiftTabsBackwardFromFirstControl_WrapsFocusToLastControl", () => {
     render(
       <SessionActionDialog
         action="move"
@@ -435,7 +435,7 @@ describe("SessionActionDialog", () => {
     expect(document.activeElement).toBe(lastControl);
   });
 
-  it("close button calls onClose", () => {
+  it("SessionActionDialog_ClicksCloseButton_CallsOnCloseOnce", () => {
     render(
       <SessionActionDialog
         action="move"
