@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-//!   cargo test -p pixierge-core --release --locked -- --ignored --nocapture search_budget
+//!   cargo test -p pixierge-core --release --locked -- --ignored --nocapture benchmark_search_50k_item_catalog_warm_paged_queries
 //! ```
 //!
 //! `PIXIERGE_PERF_ITERATIONS` overrides the sample count (default 100).
@@ -421,7 +421,7 @@ fn open_store(dir: &Path) -> CatalogStore {
 
 #[test]
 #[ignore = "performance gate: run in release with --ignored --nocapture"]
-fn search_budget_at_fifty_thousand_items() {
+fn benchmark_search_50k_item_catalog_warm_paged_queries() {
     let iterations: usize = std::env::var("PIXIERGE_PERF_ITERATIONS")
         .ok()
         .and_then(|raw| raw.parse().ok())

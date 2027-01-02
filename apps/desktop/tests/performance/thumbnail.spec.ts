@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile, mkdir } from "node:fs/promises";
 const run = promisify(execFile);
-test("distinct local images keep thumbnail work and scrolling bounded", async ({
+test("Benchmark_ThumbnailGrid_120LocalImagesScroll", async ({
   page,
   browser,
 }, testInfo) => {
