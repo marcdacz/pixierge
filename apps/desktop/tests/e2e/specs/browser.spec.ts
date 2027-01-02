@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { checkAccessibility } from "./accessibility";
+import { checkAccessibility } from "../support/accessibility";
 const story = (name: string) =>
   `/iframe.html?id=milestone-1-media-browser--${name}&viewMode=story`;
 test("mobile navigation appears at the desktop minimum width", async ({

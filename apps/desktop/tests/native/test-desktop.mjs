@@ -34,7 +34,7 @@ assert.equal(
 );
 
 const targetDir = new URL(
-  "../apps/desktop/src-tauri/target/desktop-e2e/",
+  "../../src-tauri/target/desktop-e2e/",
   import.meta.url,
 );
 const build = spawnSync(
@@ -83,10 +83,13 @@ const filename =
 const openImage = `button[aria-label="Open ${filename}"]`;
 
 const baselineDirectory = new URL(
-  "../apps/desktop/e2e/baselines/macos-1280x800-2x/",
+  "../e2e/baselines/macos-1280x800-2x/",
   import.meta.url,
 );
-const artifactRoot = new URL("../.local/desktop-e2e/", import.meta.url);
+const artifactRoot = new URL(
+  "../../../../.local/desktop-e2e/",
+  import.meta.url,
+);
 const snapshots = new Map();
 // Snapshots whose captures ran at a non-2x scale (only possible when
 // allowNon2x is set). They are recorded for artifacts but never compared or
@@ -249,7 +252,7 @@ try {
   const nested = join(fixture, "Trips", folderName);
   await mkdir(join(nested, "Empty album"), { recursive: true });
   await copyFile(
-    new URL("../apps/desktop/e2e/fixtures/red-preview.png", import.meta.url),
+    new URL("../e2e/fixtures/red-preview.png", import.meta.url),
     join(nested, filename),
   );
   await mkdir(artifactRoot, { recursive: true });
@@ -336,7 +339,7 @@ try {
     const target = join(searchFixture, relative);
     await mkdir(join(target, ".."), { recursive: true });
     await copyFile(
-      new URL("../apps/desktop/e2e/fixtures/red-preview.png", import.meta.url),
+      new URL("../e2e/fixtures/red-preview.png", import.meta.url),
       target,
     );
   }

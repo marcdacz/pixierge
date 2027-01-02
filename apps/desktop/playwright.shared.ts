@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 // Docker Desktop can occupy 5174 on some machines; the default is unchanged.
 const appPort = process.env.PX_APP_PORT ?? "5174";
 export default defineConfig({
-  testDir: "./e2e",
+  testDir: "./tests",
   fullyParallel: false,
   workers: 1,
   timeout: 45000,
